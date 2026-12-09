@@ -1,0 +1,121 @@
+name: MindaNova Dual Build (APK + PWA)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Pilih format binaan (BUILD_APK, BUILD_PWA, atau BOTH)"
+        required: true
+        default: "BOTH"
+        type: choice
+        options:
+          - BUILD_APK
+          - BUILD_PWA
+          - BOTH
+
+jobs:
+  build_pwa:
+    if: ${{ github.event_name == 'push' || inputs.target == 'BUILD_PWA' || inputs.target == 'BOTH' }}
+    name: Build PWA (Web Offline)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Build PWA bundle
+        run: npm run build:pwa
+
+      - name: Verify PWA outputs
+        run: |
+          test -f dist/index.html
+          test -f dist/manifest.webmanifest
+          test -f dist/sw.js
+          echo "PWA build verified: $(du -sh dist | cut -f1)"
+
+      - name: Upload PWA dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindanova-50-jenis-buah-pwa
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  build_apk:
+    if: ${{ github.event_name == 'push' || inputs.target == 'BUILD_APK' || inputs.target == 'BOTH' }}
+    name: Build Android APK (Java 21 + Capacitor)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Build web bundle & sync Capacitor Android
+        run: npm run build:apk:sync
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Verify generated APK
+        run: |
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK_PATH"
+          cp "$APK_PATH" "android/app/build/outputs/apk/debug/mindanova-50-jenis-buah-debug.apk"
+          ls -lh android/app/build/outputs/apk/debug/*.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindanova-50-jenis-buah-apk-debug
+          path: android/app/build/outputs/apk/debug/mindanova-50-jenis-buah-debug.apk
+          if-no-files-found: error
+          retention-days: 30
