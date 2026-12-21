@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -8,11 +9,19 @@ interface BeforeInstallPromptEvent extends Event {
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isInstalled, setIsInstalled] = useState<boolean>(() =>
+    Capacitor.isNativePlatform()
+  );
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+
+    if (Capacitor.isNativePlatform()) {
+      setIsInstalled(true);
+      setIsIOS(false);
+      return;
+    }
 
     const isStandalone =
       window.matchMedia("(display-mode: standalone)").matches ||

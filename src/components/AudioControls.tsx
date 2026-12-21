@@ -194,7 +194,10 @@ export function AudioControls({
             </div>
             <button
               type="button"
-              onClick={() => setPanelOpen(false)}
+              onClick={() => {
+                onTestSfx();
+                setPanelOpen(false);
+              }}
               aria-label="Tutup pelarasan bunyi"
               className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#EFE8D9] text-stone-600 hover:text-stone-950 cursor-pointer"
             >
@@ -286,6 +289,7 @@ export function AudioControls({
                 onChange={(e) => onChangeSfxVolume(Number(e.target.value) / 100)}
                 onMouseUp={onTestSfx}
                 onTouchEnd={onTestSfx}
+                onKeyUp={onTestSfx}
                 aria-label="Tahap kelantangan kesan bunyi"
                 className="w-full h-2.5 rounded-full accent-amber-600 cursor-pointer"
               />

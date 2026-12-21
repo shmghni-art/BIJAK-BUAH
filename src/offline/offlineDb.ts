@@ -2,7 +2,6 @@ import type { FruitCategoryId } from "../data/fruits";
 
 const DB_NAME = "50-jenis-buah-offline-db";
 const DB_VERSION = 1;
-const STORE_VOICE_CLIPS = "voiceClips";
 const STORE_GAME_PROGRESS = "gameProgress";
 
 export const LEGACY_DISCOVERED_KEY = "50-jenis-buah-discovered-v1";
@@ -36,28 +35,11 @@ export interface PersistedPlayerProgress {
   updatedAt: number;
 }
 
-interface StoredVoiceClipRecord {
-  key: string;
-  wav: ArrayBuffer;
-  byteLength: number;
-  savedAt: number;
-}
-
 interface StoredProgressRecord extends PersistedPlayerProgress {
   id: "player-state";
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
-
-export function isValidWavBuffer(buffer: ArrayBuffer | null | undefined): boolean {
-  if (!buffer || buffer.byteLength < 44) return false;
-  const view = new Uint8Array(buffer, 0, 12);
-  const riff =
-    view[0] === 0x52 && view[1] === 0x49 && view[2] === 0x46 && view[3] === 0x46;
-  const wave =
-    view[8] === 0x57 && view[9] === 0x41 && view[10] === 0x56 && view[11] === 0x45;
-  return riff && wave;
-}
 
 function openOfflineDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || typeof indexedDB === "undefined") {
@@ -71,9 +53,6 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
 
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains(STORE_VOICE_CLIPS)) {
-          db.createObjectStore(STORE_VOICE_CLIPS, { keyPath: "key" });
-        }
         if (!db.objectStoreNames.contains(STORE_GAME_PROGRESS)) {
           db.createObjectStore(STORE_GAME_PROGRESS, { keyPath: "id" });
         }
@@ -92,85 +71,6 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   });
 
   return dbPromise;
-}
-
-export async function getVoiceClipFromDb(
-  phraseKey: string
-): Promise<ArrayBuffer | null> {
-  const key = phraseKey.trim();
-  if (!key) return null;
-  const db = await openOfflineDb();
-  if (!db) return null;
-
-  return new Promise<ArrayBuffer | null>((resolve) => {
-    try {
-      const tx = db.transaction(STORE_VOICE_CLIPS, "readonly");
-      const store = tx.objectStore(STORE_VOICE_CLIPS);
-      const req = store.get(key);
-      req.onsuccess = () => {
-        const rec = req.result as StoredVoiceClipRecord | undefined;
-        if (rec?.wav && isValidWavBuffer(rec.wav)) {
-          resolve(rec.wav.slice(0));
-        } else {
-          resolve(null);
-        }
-      };
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-export async function saveVoiceClipToDb(
-  phraseKey: string,
-  wavBuffer: ArrayBuffer
-): Promise<boolean> {
-  const key = phraseKey.trim();
-  if (!key || !isValidWavBuffer(wavBuffer)) return false;
-  const db = await openOfflineDb();
-  if (!db) return false;
-
-  const copy = wavBuffer.slice(0);
-  return new Promise<boolean>((resolve) => {
-    try {
-      const tx = db.transaction(STORE_VOICE_CLIPS, "readwrite");
-      const store = tx.objectStore(STORE_VOICE_CLIPS);
-      const record: StoredVoiceClipRecord = {
-        key,
-        wav: copy,
-        byteLength: copy.byteLength,
-        savedAt: Date.now(),
-      };
-      store.put(record);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-    } catch {
-      resolve(false);
-    }
-  });
-}
-
-export async function listCachedVoiceKeysFromDb(): Promise<Set<string>> {
-  const db = await openOfflineDb();
-  if (!db) return new Set();
-
-  return new Promise<Set<string>>((resolve) => {
-    try {
-      const tx = db.transaction(STORE_VOICE_CLIPS, "readonly");
-      const store = tx.objectStore(STORE_VOICE_CLIPS);
-      const req = store.getAllKeys();
-      req.onsuccess = () => {
-        const keys = Array.isArray(req.result)
-          ? req.result.filter((k): k is string => typeof k === "string")
-          : [];
-        resolve(new Set(keys));
-      };
-      req.onerror = () => resolve(new Set());
-    } catch {
-      resolve(new Set());
-    }
-  });
 }
 
 export function loadProgressSync(validFruitIds: Set<string>): PersistedPlayerProgress {

@@ -82,6 +82,55 @@ function getOfflineAudioContextCtor(): typeof OfflineAudioContext | null {
 }
 
 /**
+ * Prevents digital clipping (> 1.0) in rendered AudioBuffers and optionally applies
+ * a short micro-fade at both ends so looping BGM wraps with zero audible clicks.
+ */
+function finalizeAudioBuffer(
+  buffer: AudioBuffer,
+  maxPeak: number,
+  edgeFadeSeconds = 0
+): AudioBuffer {
+  let peak = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch += 1) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i += 1) {
+      const abs = Math.abs(data[i]);
+      if (abs > peak) peak = abs;
+    }
+  }
+
+  const scale = peak > maxPeak && peak > 0 ? maxPeak / peak : 1;
+  const fadeSamples =
+    edgeFadeSeconds > 0
+      ? Math.min(
+          Math.floor(buffer.sampleRate * edgeFadeSeconds),
+          Math.floor(buffer.length / 4)
+        )
+      : 0;
+
+  if (scale < 1 || fadeSamples > 0) {
+    for (let ch = 0; ch < buffer.numberOfChannels; ch += 1) {
+      const data = buffer.getChannelData(ch);
+      if (scale < 1) {
+        for (let i = 0; i < data.length; i += 1) {
+          data[i] *= scale;
+        }
+      }
+      if (fadeSamples > 0) {
+        const len = data.length;
+        for (let i = 0; i < fadeSamples; i += 1) {
+          const factor = i / fadeSamples;
+          data[i] *= factor;
+          data[len - 1 - i] *= factor;
+        }
+      }
+    }
+  }
+
+  return buffer;
+}
+
+/**
  * Generates a single reusable, super-cheerful, lively Malaysian tropical storybook instrumental loop:
  * 16 bars (64 beats) in sparkling G Major at 122 BPM (~31.48s seamless zero-click loop) featuring:
  * - Bright bouncy Rosewood Xylophone / Marimba melody (A-B-A'-C joyful phrasing)
@@ -478,7 +527,9 @@ async function renderCheerfulBgmLoop(
     scheduleBell(beat, midi, len, 0.062, 0.34);
   }
 
-  return offline.startRendering();
+  const rendered = await offline.startRendering();
+  // Peak-limit to 0.86 & apply 8ms edge micro-fades for a guaranteed click-free seamless loop
+  return finalizeAudioBuffer(rendered, 0.86, 0.008);
 }
 
 /**
@@ -550,7 +601,9 @@ async function renderSfxBuffers(
       }
     }
 
-    return offline.startRendering();
+    const rendered = await offline.startRendering();
+    // Peak-limit every SFX cleanly to 0.88 so overlapping chords/harmonics never clip
+    return finalizeAudioBuffer(rendered, 0.88, 0.003);
   };
 
   const [correct, wrong, click, complete] = await Promise.all([
@@ -672,6 +725,7 @@ async function renderSfxBuffers(
 
 class GameAudioEngine {
   private ctx: AudioContext | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
   private bgmGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
 
@@ -684,7 +738,10 @@ class GameAudioEngine {
     null;
 
   private bgmShouldPlay = false;
+  private bgmStartToken = 0;
+  private bgmStopTimer: number | null = null;
   private visibilityBound = false;
+  private lastSfxTimeMs: Partial<Record<SfxKind, number>> = {};
 
   private settings: AudioSettings = loadStoredSettings();
   private settingsListeners = new Set<SettingsListener>();
@@ -715,22 +772,68 @@ class GameAudioEngine {
     return this.settings.sfxEnabled ? this.settings.sfxVolume * SFX_MAX_GAIN : 0;
   }
 
+  private isContextRunning(ctx: AudioContext): boolean {
+    return ctx.state === "running";
+  }
+
+  private async resumeContextIfNeeded(ctx: AudioContext): Promise<boolean> {
+    if (this.isContextRunning(ctx)) return true;
+    try {
+      await ctx.resume();
+      return this.isContextRunning(ctx);
+    } catch {
+      return false;
+    }
+  }
+
+  private cancelPendingBgmStop(): void {
+    if (this.bgmStopTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(this.bgmStopTimer);
+      this.bgmStopTimer = null;
+    }
+  }
+
+  private disposeBgmSourceNow(): void {
+    if (this.bgmSource) {
+      try {
+        this.bgmSource.stop();
+        this.bgmSource.disconnect();
+      } catch {
+        // Ignore already-stopped source
+      }
+      this.bgmSource = null;
+    }
+  }
+
   private bindVisibilityHandler(): void {
     if (this.visibilityBound || typeof document === "undefined") return;
     this.visibilityBound = true;
 
+    const resumeIfActive = () => {
+      if (!this.ctx) return;
+      if (
+        !this.isContextRunning(this.ctx) &&
+        (this.bgmShouldPlay || this.settings.sfxEnabled)
+      ) {
+        void this.ctx.resume().catch(() => {});
+      }
+    };
+
     document.addEventListener("visibilitychange", () => {
       if (!this.ctx) return;
       if (document.visibilityState === "hidden") {
-        if (this.ctx.state === "running") {
+        if (this.isContextRunning(this.ctx)) {
           void this.ctx.suspend().catch(() => {});
         }
       } else if (document.visibilityState === "visible") {
-        if (this.ctx.state === "suspended" && this.bgmShouldPlay) {
-          void this.ctx.resume().catch(() => {});
-        }
+        resumeIfActive();
       }
     });
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("pageshow", resumeIfActive);
+      window.addEventListener("focus", resumeIfActive);
+    }
   }
 
   private ensureContext(): AudioContext | null {
@@ -741,13 +844,27 @@ class GameAudioEngine {
     const ctx = new Ctor();
     this.ctx = ctx;
 
+    // Gentle master dynamics limiter prevents speaker distortion when BGM + rapid SFX overlap
+    let destinationNode: AudioNode = ctx.destination;
+    if (typeof ctx.createDynamicsCompressor === "function") {
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 4;
+      limiter.attack.value = 0.004;
+      limiter.release.value = 0.12;
+      limiter.connect(ctx.destination);
+      this.masterLimiter = limiter;
+      destinationNode = limiter;
+    }
+
     this.bgmGain = ctx.createGain();
-    this.bgmGain.gain.value = this.getEffectiveBgmGain();
-    this.bgmGain.connect(ctx.destination);
+    this.bgmGain.gain.value = 0;
+    this.bgmGain.connect(destinationNode);
 
     this.sfxGain = ctx.createGain();
     this.sfxGain.gain.value = this.getEffectiveSfxGain();
-    this.sfxGain.connect(ctx.destination);
+    this.sfxGain.connect(destinationNode);
 
     this.bindVisibilityHandler();
     return ctx;
@@ -755,15 +872,15 @@ class GameAudioEngine {
 
   /**
    * Call synchronously inside any user click/tap handler to unlock Web Audio on
-   * iOS Safari, Android Chrome, tablets, and desktop browsers.
+   * iOS Safari (including "interrupted" state), Android Chrome, tablets, and desktop browsers.
    */
   public async unlock(): Promise<void> {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    let resumePromise: Promise<void> | null = null;
-    if (ctx.state === "suspended") {
-      resumePromise = ctx.resume().catch(() => {});
+    let resumePromise: Promise<boolean> | null = null;
+    if (!this.isContextRunning(ctx)) {
+      resumePromise = this.resumeContextIfNeeded(ctx);
     }
 
     try {
@@ -781,6 +898,20 @@ class GameAudioEngine {
 
     if (resumePromise) {
       await resumePromise;
+    }
+  }
+
+  /**
+   * Consistently starts cheerful BGM on the player's first interactive tap
+   * whenever Muzik Latar is enabled.
+   */
+  public ensureBgmIfEnabled(): void {
+    if (
+      this.settings.bgmEnabled &&
+      this.settings.bgmVolume > 0 &&
+      !this.bgmSource
+    ) {
+      void this.startBgm();
     }
   }
 
@@ -823,24 +954,42 @@ class GameAudioEngine {
   }
 
   public async startBgm(): Promise<void> {
+    if (!this.settings.bgmEnabled || this.settings.bgmVolume <= 0) return;
+
+    this.cancelPendingBgmStop();
     this.bgmShouldPlay = true;
+    const token = ++this.bgmStartToken;
+
     const ctx = this.ensureContext();
     if (!ctx || !this.bgmGain) return;
 
-    if (ctx.state === "suspended") {
-      try {
-        await ctx.resume();
-      } catch {
-        return;
-      }
+    if (!this.isContextRunning(ctx)) {
+      const resumed = await this.resumeContextIfNeeded(ctx);
+      if (!resumed) return;
     }
 
+    if (token !== this.bgmStartToken || !this.bgmShouldPlay) return;
+
     const buffer = await this.prepareBgmBuffer();
-    if (!buffer || !this.bgmShouldPlay || !this.settings.bgmEnabled) return;
-    if (this.bgmSource) {
-      this.rampBgmGain(this.getEffectiveBgmGain(), 0.25);
+    if (
+      !buffer ||
+      token !== this.bgmStartToken ||
+      !this.bgmShouldPlay ||
+      !this.settings.bgmEnabled ||
+      this.settings.bgmVolume <= 0
+    ) {
       return;
     }
+
+    if (this.bgmSource) {
+      this.rampBgmGain(this.getEffectiveBgmGain(), 0.2);
+      return;
+    }
+
+    // Start from near-zero gain and fade in smoothly to avoid any initial click
+    const now = ctx.currentTime;
+    this.bgmGain.gain.cancelScheduledValues(now);
+    this.bgmGain.gain.setValueAtTime(0.0001, now);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -849,28 +998,48 @@ class GameAudioEngine {
     source.start(0);
     this.bgmSource = source;
 
-    this.rampBgmGain(this.getEffectiveBgmGain(), 0.35);
+    this.rampBgmGain(this.getEffectiveBgmGain(), 0.32);
   }
 
-  public stopBgm(): void {
+  public stopBgm(fadeSeconds = 0): void {
     this.bgmShouldPlay = false;
-    if (this.bgmSource) {
-      try {
-        this.bgmSource.stop();
-        this.bgmSource.disconnect();
-      } catch {
-        // Ignore already-stopped source
-      }
-      this.bgmSource = null;
+    this.bgmStartToken += 1;
+    this.cancelPendingBgmStop();
+
+    if (!this.bgmSource) return;
+
+    if (
+      fadeSeconds > 0 &&
+      this.ctx &&
+      this.bgmGain &&
+      typeof window !== "undefined"
+    ) {
+      this.rampBgmGain(0.0001, fadeSeconds);
+      this.bgmStopTimer = window.setTimeout(() => {
+        this.bgmStopTimer = null;
+        if (!this.bgmShouldPlay) {
+          this.disposeBgmSourceNow();
+        }
+      }, Math.round(fadeSeconds * 1000) + 25);
+    } else {
+      this.disposeBgmSourceNow();
     }
   }
 
   private rampBgmGain(target: number, seconds: number): void {
     if (!this.ctx || !this.bgmGain) return;
     const now = this.ctx.currentTime;
-    this.bgmGain.gain.cancelScheduledValues(now);
-    this.bgmGain.gain.setValueAtTime(this.bgmGain.gain.value, now);
-    this.bgmGain.gain.linearRampToValueAtTime(target, now + seconds);
+    const param = this.bgmGain.gain;
+    const paramWithHold = param as AudioParam & {
+      cancelAndHoldAtTime?: (time: number) => AudioParam;
+    };
+    if (typeof paramWithHold.cancelAndHoldAtTime === "function") {
+      paramWithHold.cancelAndHoldAtTime(now);
+    } else {
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(param.value, now);
+    }
+    param.linearRampToValueAtTime(Math.max(0, target), now + seconds);
   }
 
   public setBgmEnabled(enabled: boolean): void {
@@ -882,19 +1051,8 @@ class GameAudioEngine {
 
     if (enabled) {
       void this.startBgm();
-      this.rampBgmGain(this.getEffectiveBgmGain(), 0.2);
     } else {
-      this.bgmShouldPlay = false;
-      this.rampBgmGain(0, 0.15);
-      if (this.bgmSource) {
-        try {
-          this.bgmSource.stop();
-          this.bgmSource.disconnect();
-        } catch {
-          // Ignore
-        }
-        this.bgmSource = null;
-      }
+      this.stopBgm(0.15);
     }
   }
 
@@ -905,11 +1063,15 @@ class GameAudioEngine {
     this.emitSettings();
 
     if (clamped > 0) {
-      void this.startBgm();
-      this.rampBgmGain(this.getEffectiveBgmGain(), 0.08);
+      if (this.bgmSource) {
+        this.cancelPendingBgmStop();
+        this.bgmShouldPlay = true;
+        this.rampBgmGain(this.getEffectiveBgmGain(), 0.08);
+      } else {
+        void this.startBgm();
+      }
     } else {
-      this.stopBgm();
-      this.rampBgmGain(0, 0.08);
+      this.stopBgm(0.1);
     }
   }
 
@@ -945,15 +1107,22 @@ class GameAudioEngine {
 
   public async playSfx(kind: SfxKind): Promise<void> {
     if (!this.settings.sfxEnabled || this.settings.sfxVolume <= 0) return;
+
+    // Gentle rapid-tap debounce for kids tapping repeatedly so clicks never stack harshly
+    const minIntervalMs = kind === "click" ? 45 : kind === "wrong" ? 70 : 0;
+    if (minIntervalMs > 0) {
+      const nowMs = Date.now();
+      const prevMs = this.lastSfxTimeMs[kind] ?? 0;
+      if (nowMs - prevMs < minIntervalMs) return;
+      this.lastSfxTimeMs[kind] = nowMs;
+    }
+
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
 
-    if (ctx.state === "suspended") {
-      try {
-        await ctx.resume();
-      } catch {
-        return;
-      }
+    if (!this.isContextRunning(ctx)) {
+      const resumed = await this.resumeContextIfNeeded(ctx);
+      if (!resumed) return;
     }
 
     const buffers = await this.prepareSfxBuffers();
@@ -965,6 +1134,13 @@ class GameAudioEngine {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.connect(this.sfxGain);
+    src.onended = () => {
+      try {
+        src.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
     src.start(0);
   }
 }

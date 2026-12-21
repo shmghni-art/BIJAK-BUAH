@@ -20,6 +20,7 @@ import { AudioControls } from "./components/AudioControls";
 import { CopyrightWatermark } from "./components/CopyrightWatermark";
 import { FruitArtwork } from "./components/FruitArtwork";
 import { GameInfoModal, type GameInfoTab } from "./components/GameInfoModal";
+import { HomeHeroStage } from "./components/HomeHeroStage";
 import { OrchardBackdrop } from "./components/OrchardBackdrop";
 import {
   OfflineBanner,
@@ -50,6 +51,15 @@ type GameState = "TITLE_MENU" | "PLAYING" | "GAME_OVER";
 
 const FRUIT_BY_ID = new Map<string, FruitItem>(FRUITS.map((f) => [f.id, f]));
 const VALID_FRUIT_IDS = new Set<string>(FRUITS.map((f) => f.id));
+
+const CATEGORY_ACTIVE_STYLES: Record<FruitCategoryId, string> = {
+  all: "bg-emerald-700 text-white shadow-xs",
+  popular: "bg-amber-600 text-white shadow-xs",
+  dusun: "bg-green-700 text-white shadow-xs",
+  nusantara: "bg-teal-700 text-white shadow-xs",
+  limau: "bg-lime-700 text-white shadow-xs",
+  pasaran: "bg-rose-600 text-white shadow-xs",
+};
 
 function serializeQuestions(qs: QuizQuestion[]) {
   return qs.map((q) => ({
@@ -269,11 +279,15 @@ export default function App() {
     );
   }, [shelfCategory, shelfSearch]);
 
-  const activeCategoryPoolSize = useMemo(
-    () => getFruitsByCategory(selectedCategory).length,
+  const selectedCategoryFruits = useMemo(
+    () => getFruitsByCategory(selectedCategory),
     [selectedCategory]
   );
+  const activeCategoryPoolSize = selectedCategoryFruits.length;
   const effectiveRoundLength = Math.min(questionCount, activeCategoryPoolSize);
+  const previewFruit = previewFruitId
+    ? FRUIT_BY_ID.get(previewFruitId) ?? null
+    : null;
 
 
   const clearPendingTimers = useCallback(() => {
@@ -291,9 +305,7 @@ export default function App() {
     void audioEngine.unlock();
     const next = !audioEngine.getSettings().bgmEnabled;
     audioEngine.setBgmEnabled(next);
-    if (next) {
-      void audioEngine.playSfx("click");
-    }
+    void audioEngine.playSfx("click");
   }, []);
 
   const handleToggleSfx = useCallback(() => {
@@ -318,6 +330,7 @@ export default function App() {
   const handleTestSfx = useCallback(() => {
     void audioEngine.unlock();
     void audioEngine.playSfx("click");
+    audioEngine.ensureBgmIfEnabled();
   }, []);
 
   const handleToggleMuteAll = useCallback(() => {
@@ -403,6 +416,7 @@ export default function App() {
     activeRunTokenRef.current += 1;
     void audioEngine.unlock();
     void audioEngine.playSfx("click");
+    audioEngine.ensureBgmIfEnabled();
     if (gameState === "PLAYING" && questions.length > 0) {
       setResumableSession({
         roundId,
@@ -431,11 +445,8 @@ export default function App() {
   const handlePreviewFruit = useCallback((fruit: FruitItem) => {
     void audioEngine.unlock();
     void audioEngine.playSfx("click");
+    audioEngine.ensureBgmIfEnabled();
     setPreviewFruitId(fruit.id);
-
-    if (audioEngine.getSettings().bgmEnabled) {
-      void audioEngine.startBgm();
-    }
   }, []);
 
   const handleChooseFruit = useCallback(
@@ -443,6 +454,7 @@ export default function App() {
       if (!currentQuestion || solvedFruitId !== null) return;
       if (wrongAttempts[fruit.id]) return;
       void audioEngine.unlock();
+      audioEngine.ensureBgmIfEnabled();
 
       const isCorrect = fruit.id === currentQuestion.target.id;
 
@@ -503,6 +515,7 @@ export default function App() {
   const handleOpenInfoModal = useCallback((tab: GameInfoTab) => {
     void audioEngine.unlock();
     void audioEngine.playSfx("click");
+    audioEngine.ensureBgmIfEnabled();
     setInfoModalTab(tab);
   }, []);
 
@@ -555,7 +568,7 @@ export default function App() {
   return (
     <div className="relative min-h-screen flex flex-col text-[#1F241B]">
       {/* Full-Screen 3D Cartoon Realistic Orchard Environment */}
-      <OrchardBackdrop />
+      <OrchardBackdrop isHomeScreen={gameState === "TITLE_MENU"} />
 
       {/* Floating 3D Storybook Top Bar */}
       <header className="sticky top-0 z-20 w-full px-2 sm:px-6 pt-2 sm:pt-4">
@@ -602,28 +615,58 @@ export default function App() {
             aria-label="Halaman Utama 50 Jenis Buah"
             className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-stretch"
           >
-            {/* Left Column: 3D Storybook Welcome Card, Category & Round Controls + Big Play CTA */}
-            <div className="lg:col-span-5 flex flex-col justify-between rounded-[2rem] surface-cream-panel p-5 sm:p-7">
+            {/* Left Column: Animated Kid-Friendly Welcome Stage, Dominant Play CTA + Setup Controls */}
+            <div className="lg:col-span-5 flex flex-col justify-between rounded-[2rem] surface-cream-panel p-5 sm:p-6">
               <div>
-                <p className="text-xs sm:text-sm font-semibold text-emerald-800 tabular-nums">
-                  Malaysia & Nusantara · {discoveredIds.size} / {FRUITS.length}{" "}
-                  buah dikenali
-                </p>
+                <HomeHeroStage
+                  categoryFruits={selectedCategoryFruits}
+                  discoveredCount={discoveredIds.size}
+                  totalFruits={FRUITS.length}
+                  totalStarsEarned={totalStarsEarned}
+                  onSelectSpotlightFruit={handlePreviewFruit}
+                />
 
-                <h1
-                  className="mt-2 font-display text-4xl sm:text-5xl font-bold tracking-tight text-stone-900 leading-[1.08]"
-                  style={{ textWrap: "balance" }}
-                >
-                  50 Jenis Buah
-                </h1>
+                {/* Dominant 3D Emerald CTA placed right below Hero Stage for Instant Kid Tap */}
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => void startNewRound()}
+                    className="group relative overflow-hidden btn-3d-emerald animate-cta-breathe inline-flex w-full items-center justify-center gap-3 min-h-[62px] px-7 py-3 rounded-2xl text-white font-display text-2xl font-bold tracking-wide transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-1 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 bg-gradient-to-r from-transparent via-white/30 to-transparent animate-cta-shine"
+                    />
+                    <Play
+                      className="relative h-6 w-6 fill-current transition-transform duration-150 group-hover:scale-110"
+                      aria-hidden="true"
+                    />
+                    <span className="relative">
+                      Mula ({effectiveRoundLength} Soalan)
+                    </span>
+                  </button>
 
-                <p className="mt-3 text-sm sm:text-base text-stone-600 leading-relaxed">
-                  Baca arahan Bahasa Melayu Malaysia yang mudah, kemudian pilih
-                  gambar buah 3D yang betul.
-                </p>
+                  {resumableSession && resumableSession.questions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void resumeSavedRound()}
+                      className="mt-2.5 btn-3d-cream inline-flex w-full items-center justify-center gap-2 min-h-[46px] px-5 py-2 rounded-2xl text-emerald-900 font-semibold text-sm transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                    >
+                      <RotateCcw className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                      <span>
+                        Sambung Pusingan (Soalan{" "}
+                        {Math.min(
+                          resumableSession.questionIndex + 1,
+                          resumableSession.questions.length
+                        )}
+                        /{resumableSession.questions.length})
+                      </span>
+                    </button>
+                  )}
+                </div>
 
                 {/* Kid & Parent Tactile Setup Controls */}
-                <div className="mt-5 space-y-3.5 border-t border-stone-200/90 pt-4">
+                <div className="mt-5 space-y-3 border-t border-stone-200/90 pt-4">
                   {/* Category Picker */}
                   <div>
                     <span className="block text-xs sm:text-sm font-semibold text-stone-700 mb-2">
@@ -643,12 +686,13 @@ export default function App() {
                             onClick={() => {
                               void audioEngine.unlock();
                               void audioEngine.playSfx("click");
+                              audioEngine.ensureBgmIfEnabled();
                               setSelectedCategory(cat.id);
                               setShelfCategory(cat.id);
                             }}
-                            className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                            className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                               active
-                                ? "bg-emerald-700 text-white shadow-xs"
+                                ? CATEGORY_ACTIVE_STYLES[cat.id]
                                 : "bg-[#EFE8D9] text-stone-700 hover:bg-[#E7DEC9] border border-[#DDD2BC]"
                             }`}
                           >
@@ -676,9 +720,10 @@ export default function App() {
                           onClick={() => {
                             void audioEngine.unlock();
                             void audioEngine.playSfx("click");
+                            audioEngine.ensureBgmIfEnabled();
                             setQuestionCount(cnt);
                           }}
-                          className={`min-h-[38px] px-3 py-1 rounded-xl text-xs sm:text-sm font-semibold tabular-nums transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                          className={`min-h-[38px] px-3 py-1 rounded-xl text-xs sm:text-sm font-semibold tabular-nums transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                             questionCount === cnt
                               ? "bg-white text-emerald-900 shadow-sm border border-stone-200"
                               : "text-stone-600 hover:text-stone-900"
@@ -705,9 +750,10 @@ export default function App() {
                         onClick={() => {
                           void audioEngine.unlock();
                           void audioEngine.playSfx("click");
+                          audioEngine.ensureBgmIfEnabled();
                           setOptionCount(3);
                         }}
-                        className={`min-h-[38px] px-3 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[38px] px-3 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                           optionCount === 3
                             ? "bg-white text-emerald-900 shadow-sm border border-stone-200"
                             : "text-stone-600 hover:text-stone-900"
@@ -720,9 +766,10 @@ export default function App() {
                         onClick={() => {
                           void audioEngine.unlock();
                           void audioEngine.playSfx("click");
+                          audioEngine.ensureBgmIfEnabled();
                           setOptionCount(4);
                         }}
-                        className={`min-h-[38px] px-3 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[38px] px-3 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                           optionCount === 4
                             ? "bg-white text-emerald-900 shadow-sm border border-stone-200"
                             : "text-stone-600 hover:text-stone-900"
@@ -745,6 +792,7 @@ export default function App() {
                       onClick={() => {
                         void audioEngine.unlock();
                         void audioEngine.playSfx("click");
+                        audioEngine.ensureBgmIfEnabled();
                         setShowFruitLabels((prev) => !prev);
                       }}
                       className={`min-h-[38px] px-3.5 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
@@ -759,35 +807,8 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Dominant 3D Emerald CTA + Resume Saved Round & Verified Offline Readiness */}
-              <div className="mt-6">
-                <button
-                  type="button"
-                  onClick={() => void startNewRound()}
-                  className="btn-3d-emerald inline-flex w-full items-center justify-center gap-3 min-h-[60px] px-7 py-3 rounded-2xl text-white font-display text-2xl font-bold tracking-wide transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-1 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
-                >
-                  <Play className="h-6 w-6 fill-current" aria-hidden="true" />
-                  <span>Mula ({effectiveRoundLength} Soalan)</span>
-                </button>
-
-                {resumableSession && resumableSession.questions.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void resumeSavedRound()}
-                    className="mt-2.5 btn-3d-cream inline-flex w-full items-center justify-center gap-2 min-h-[46px] px-5 py-2 rounded-2xl text-emerald-900 font-semibold text-sm transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                  >
-                    <RotateCcw className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-                    <span>
-                      Sambung Pusingan (Soalan{" "}
-                      {Math.min(
-                        resumableSession.questionIndex + 1,
-                        resumableSession.questions.length
-                      )}
-                      /{resumableSession.questions.length})
-                    </span>
-                  </button>
-                )}
-
+              {/* Verified Offline Readiness & Parent/Copyright Quick Access */}
+              <div className="mt-4">
                 <OfflineReadinessPanel
                   status={offlineStatus}
                   onRetryCache={() => void offlineManager.syncLocalAssetsToCache()}
@@ -826,8 +847,12 @@ export default function App() {
             <div className="lg:col-span-7 flex">
               <div className="w-full rounded-[2rem] surface-wood-frame p-3.5 sm:p-5 flex flex-col">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 pb-2.5 text-white">
-                  <h2 className="font-display text-xl sm:text-2xl font-bold drop-shadow-xs">
-                    Rak 50 Jenis Buah 3D
+                  <h2 className="inline-flex items-center gap-1.5 font-display text-xl sm:text-2xl font-bold drop-shadow-xs">
+                    <Sparkles
+                      className="h-5 w-5 text-amber-200 animate-star-twinkle shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Rak 50 Jenis Buah 3D</span>
                   </h2>
                   <span className="text-xs sm:text-sm font-medium text-amber-50 tabular-nums">
                     Tekan buah untuk kenal nama · {shelfFruits.length}/
@@ -854,11 +879,12 @@ export default function App() {
                             onClick={() => {
                               void audioEngine.unlock();
                               void audioEngine.playSfx("click");
+                              audioEngine.ensureBgmIfEnabled();
                               setShelfCategory(cat.id);
                             }}
                             className={`min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                               active
-                                ? "bg-emerald-700 text-white shadow-xs"
+                                ? CATEGORY_ACTIVE_STYLES[cat.id]
                                 : "bg-[#EFE8D9] text-stone-700 hover:bg-[#E7DEC9]"
                             }`}
                           >
@@ -884,7 +910,10 @@ export default function App() {
                       {shelfSearch && (
                         <button
                           type="button"
-                          onClick={() => setShelfSearch("")}
+                          onClick={() => {
+                            void audioEngine.playSfx("click");
+                            setShelfSearch("");
+                          }}
                           aria-label="Kosongkan carian"
                           className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
                         >
@@ -894,8 +923,56 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Interactive Animated Fruit Spotlight Banner when a Child Taps Any Fruit */}
+                  {previewFruit && (
+                    <div
+                      key={previewFruit.id}
+                      className="mt-3 flex items-center justify-between gap-3 rounded-2xl border-2 border-emerald-200 bg-gradient-to-r from-emerald-50 via-[#FFFDF6] to-amber-50/80 px-3.5 py-2.5 animate-spotlight-enter"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="h-14 w-14 shrink-0 rounded-2xl bg-white p-1.5 shadow-sm border border-emerald-100 animate-fruit-bob-2">
+                          <FruitArtwork
+                            fruit={previewFruit}
+                            className="h-full w-full"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-display text-lg sm:text-xl font-bold text-emerald-950 truncate">
+                              {previewFruit.name}
+                            </span>
+                            <Sparkles
+                              className="h-4 w-4 text-amber-500 animate-star-twinkle shrink-0"
+                              aria-hidden="true"
+                            />
+                          </div>
+                          <p className="text-xs text-stone-600 truncate">
+                            {previewFruit.origin} ·{" "}
+                            <span className="font-semibold text-emerald-800">
+                              {discoveredIds.has(previewFruit.id)
+                                ? "Sudah dikenali!"
+                                : "Jom cari dalam kuiz!"}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void audioEngine.playSfx("click");
+                          setPreviewFruitId(null);
+                        }}
+                        aria-label="Tutup sorotan buah"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/90 text-stone-500 hover:bg-white hover:text-stone-800 border border-stone-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
                   {/* Scrollable 3D Fruit Grid */}
-                  <div className="mt-3 max-h-[430px] sm:max-h-[470px] overflow-y-auto pr-1">
+                  <div className="mt-3 max-h-[460px] sm:max-h-[540px] overflow-y-auto pr-1">
                     {shelfFruits.length === 0 ? (
                       <div className="flex flex-col items-center justify-center py-12 text-center text-stone-500">
                         <p className="text-sm font-semibold">
@@ -904,6 +981,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
+                            void audioEngine.playSfx("click");
                             setShelfSearch("");
                             setShelfCategory("all");
                           }}
@@ -923,7 +1001,7 @@ export default function App() {
                               type="button"
                               onClick={() => handlePreviewFruit(fruit)}
                               aria-label={`Lihat info buah ${fruit.name}`}
-                              className={`group relative flex flex-col items-center justify-center rounded-2xl p-2.5 transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+                              className={`group relative flex flex-col items-center justify-center rounded-2xl p-2.5 transition-transform duration-150 hover:-translate-y-1 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
                                 isPreviewed
                                   ? "fruit-pedestal-3d-solved animate-happy-pop"
                                   : "fruit-pedestal-3d"
@@ -938,7 +1016,7 @@ export default function App() {
                               <div className="aspect-square w-full max-w-[84px] flex items-center justify-center">
                                 <FruitArtwork
                                   fruit={fruit}
-                                  className="h-full w-full transition-transform duration-150 group-hover:scale-105"
+                                  className="h-full w-full transition-transform duration-150 group-hover:scale-110 group-hover:rotate-3"
                                 />
                               </div>
                               <span className="mt-1.5 inline-flex items-center gap-1 font-display text-sm font-bold text-stone-800 text-center leading-tight">

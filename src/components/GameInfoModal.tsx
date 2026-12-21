@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { BookOpen, ShieldCheck, X } from "lucide-react";
+import { audioEngine } from "../audio/audioEngine";
 
 export type GameInfoTab = "parents" | "copyright";
 
@@ -59,7 +60,10 @@ export function GameInfoModal({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              void audioEngine.playSfx("click");
+              onClose();
+            }}
             aria-label="Tutup tetingkap maklumat"
             className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EFE8D9] text-stone-700 hover:bg-[#E5DBCA] hover:text-stone-950 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
           >
@@ -77,7 +81,10 @@ export function GameInfoModal({
             type="button"
             role="tab"
             aria-selected={activeTab === "parents"}
-            onClick={() => onChangeTab("parents")}
+            onClick={() => {
+              void audioEngine.playSfx("click");
+              onChangeTab("parents");
+            }}
             className={`inline-flex flex-1 items-center justify-center gap-2 min-h-[42px] px-3 py-2 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               activeTab === "parents"
                 ? "bg-emerald-700 text-white shadow-xs"
@@ -92,7 +99,10 @@ export function GameInfoModal({
             type="button"
             role="tab"
             aria-selected={activeTab === "copyright"}
-            onClick={() => onChangeTab("copyright")}
+            onClick={() => {
+              void audioEngine.playSfx("click");
+              onChangeTab("copyright");
+            }}
             className={`inline-flex flex-1 items-center justify-center gap-2 min-h-[42px] px-3 py-2 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               activeTab === "copyright"
                 ? "bg-emerald-700 text-white shadow-xs"
@@ -320,7 +330,10 @@ export function GameInfoModal({
         <div className="px-5 sm:px-6 py-3.5 border-t border-stone-200/90 bg-[#FAF5E9]/70 flex justify-end">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              void audioEngine.playSfx("click");
+              onClose();
+            }}
             className="btn-3d-emerald min-h-[44px] px-6 py-2 rounded-2xl text-white font-display text-base font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
           >
             Faham &amp; Tutup

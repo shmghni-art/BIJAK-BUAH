@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CheckCircle2, Download, Loader2, WifiOff, X } from "lucide-react";
+import { audioEngine } from "../audio/audioEngine";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import type { OfflineStatusSnapshot } from "../offline/offlineManager";
 
@@ -16,7 +17,11 @@ export function PWAInstallButton() {
     return (
       <button
         type="button"
-        onClick={() => void install()}
+        onClick={() => {
+          void audioEngine.unlock();
+          void audioEngine.playSfx("click");
+          void install();
+        }}
         aria-label="Pasang aplikasi 50 Jenis Buah"
         className="btn-3d-emerald inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 sm:px-3.5 py-1.5 rounded-2xl text-xs sm:text-sm font-bold text-white transition-transform duration-150 active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
       >
@@ -32,7 +37,11 @@ export function PWAInstallButton() {
       <>
         <button
           type="button"
-          onClick={() => setShowIOSGuide(true)}
+          onClick={() => {
+            void audioEngine.unlock();
+            void audioEngine.playSfx("click");
+            setShowIOSGuide(true);
+          }}
           aria-label="Cara pasang aplikasi di iPhone atau iPad"
           className="btn-3d-cream inline-flex items-center justify-center gap-1.5 min-h-[44px] px-2.5 sm:px-3.5 py-1.5 rounded-2xl text-xs sm:text-sm font-semibold text-emerald-900 transition-transform duration-150 active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
         >
@@ -60,7 +69,10 @@ export function PWAInstallButton() {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setShowIOSGuide(false)}
+                  onClick={() => {
+                    void audioEngine.playSfx("click");
+                    setShowIOSGuide(false);
+                  }}
                   aria-label="Tutup panduan"
                   className="rounded-xl p-1 text-stone-500 hover:bg-stone-100 hover:text-stone-800 cursor-pointer"
                 >
@@ -82,7 +94,10 @@ export function PWAInstallButton() {
               </ol>
               <button
                 type="button"
-                onClick={() => setShowIOSGuide(false)}
+                onClick={() => {
+                  void audioEngine.playSfx("click");
+                  setShowIOSGuide(false);
+                }}
                 className="mt-5 w-full btn-3d-emerald min-h-[46px] rounded-2xl text-white font-display text-base font-bold cursor-pointer"
               >
                 Faham
@@ -116,8 +131,8 @@ export function OfflineReadinessPanel({
               aria-hidden="true"
             />
             <span>
-              100% Sedia Luar Talian ({status.imagesCached}/{status.imagesTotal}{" "}
-              gambar buah 3D)
+              100% Luar Talian · {status.imagesCached}/{status.imagesTotal} buah
+              3D + muzik &amp; bunyi
             </span>
           </span>
         ) : status.isCachingAssets ? (
@@ -128,7 +143,7 @@ export function OfflineReadinessPanel({
             />
             <span>
               Menyimpan aset tempatan: {status.imagesCached}/
-              {status.imagesTotal} gambar buah 3D...
+              {status.imagesTotal} buah 3D...
             </span>
           </span>
         ) : !status.isOnline ? (
@@ -138,26 +153,30 @@ export function OfflineReadinessPanel({
               aria-hidden="true"
             />
             <span>
-              Mod Luar Talian · {status.imagesCached}/{status.imagesTotal}{" "}
-              gambar buah 3D
+              Mod Luar Talian · {status.imagesCached}/{status.imagesTotal} buah
+              3D + muzik &amp; bunyi
             </span>
           </span>
         ) : (
           <button
             type="button"
-            onClick={onRetryCache}
+            onClick={() => {
+              void audioEngine.unlock();
+              void audioEngine.playSfx("click");
+              onRetryCache();
+            }}
             className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 hover:underline cursor-pointer"
           >
             <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               Simpan semua aset luar talian ({status.imagesCached}/
-              {status.imagesTotal} gambar buah 3D)
+              {status.imagesTotal} buah 3D + bunyi)
             </span>
           </button>
         )}
 
         <span className="text-[11px] font-medium text-stone-500 tabular-nums shrink-0">
-          ~3.8 MB
+          ~4.3 MB
         </span>
       </div>
     </div>
@@ -177,7 +196,7 @@ export function OfflineBanner({ isOnline }: { isOnline: boolean }) {
         className="h-3.5 w-3.5 shrink-0 text-amber-300"
         aria-hidden="true"
       />
-      <span>Mod Luar Talian — 100% aset tempatan aktif</span>
+      <span>Mod Luar Talian — bunyi &amp; 50 buah 3D aktif 100%</span>
     </div>
   );
 }
