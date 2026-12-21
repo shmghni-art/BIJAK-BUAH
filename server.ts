@@ -37,7 +37,7 @@ async function startServer() {
     res.json({
       status: "ok",
       brand: "MindaNova",
-      audioMode: "no-voice",
+      audioMode: "bm-voice-offline",
     });
   });
 

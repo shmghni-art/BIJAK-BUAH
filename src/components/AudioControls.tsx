@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   BellOff,
+  Mic,
+  MicOff,
   Music,
   SlidersHorizontal,
   Sparkles,
@@ -13,20 +15,26 @@ import type { AudioSettings } from "../audio/audioEngine";
 
 interface AudioControlsProps {
   settings: AudioSettings;
+  onToggleVoice: () => void;
   onToggleBgm: () => void;
   onToggleSfx: () => void;
+  onChangeVoiceVolume: (volume: number) => void;
   onChangeBgmVolume: (volume: number) => void;
   onChangeSfxVolume: (volume: number) => void;
+  onTestVoice: () => void;
   onTestSfx: () => void;
   onToggleMuteAll: () => void;
 }
 
 export function AudioControls({
   settings,
+  onToggleVoice,
   onToggleBgm,
   onToggleSfx,
+  onChangeVoiceVolume,
   onChangeBgmVolume,
   onChangeSfxVolume,
+  onTestVoice,
   onTestSfx,
   onToggleMuteAll,
 }: AudioControlsProps) {
@@ -60,25 +68,66 @@ export function AudioControls({
     };
   }, [panelOpen]);
 
+  const voicePercent = settings.voiceEnabled
+    ? Math.round(settings.voiceVolume * 100)
+    : 0;
   const bgmPercent = settings.bgmEnabled
     ? Math.round(settings.bgmVolume * 100)
     : 0;
   const sfxPercent = settings.sfxEnabled
     ? Math.round(settings.sfxVolume * 100)
     : 0;
-  const isAllMuted = !settings.bgmEnabled && !settings.sfxEnabled;
+  const isAllMuted =
+    !settings.voiceEnabled && !settings.bgmEnabled && !settings.sfxEnabled;
 
   const dockBtnBase =
-    "inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[40px] px-2 sm:px-2.5 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-150 active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
+    "inline-flex items-center justify-center gap-1 sm:gap-1.5 min-h-[38px] sm:min-h-[40px] px-1.5 sm:px-2.5 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-150 active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600";
 
   return (
     <div ref={containerRef} className="relative">
       {/* Compact, Neatly Grouped Sound Control Dock */}
       <div
-        className="inline-flex items-center gap-1 rounded-2xl bg-[#EFE8D9]/95 border border-[#DDD1BA] p-1 shadow-xs"
+        className="inline-flex items-center gap-0.5 sm:gap-1 rounded-2xl bg-[#EFE8D9]/95 border border-[#DDD1BA] p-1 shadow-xs"
         role="group"
-        aria-label="Kawalan Bunyi"
+        aria-label="Kawalan Bunyi dan Suara"
       >
+        <button
+          type="button"
+          onClick={onToggleVoice}
+          aria-pressed={settings.voiceEnabled}
+          aria-label={`Suara Bahasa Melayu ${settings.voiceEnabled ? "hidup" : "mati"}`}
+          className={`${dockBtnBase} ${
+            settings.voiceEnabled
+              ? "bg-white text-emerald-950 shadow-xs border border-[#E5DAC5]"
+              : "bg-transparent text-stone-500 hover:bg-white/60"
+          }`}
+        >
+          {settings.voiceEnabled ? (
+            <Volume2
+              className="h-4 w-4 shrink-0 text-sky-600"
+              aria-hidden="true"
+            />
+          ) : (
+            <VolumeX
+              className="h-4 w-4 shrink-0 text-stone-400"
+              aria-hidden="true"
+            />
+          )}
+          <span
+            className={`hidden md:inline ${
+              !settings.voiceEnabled ? "line-through" : ""
+            }`}
+          >
+            Suara
+          </span>
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 rounded-full shrink-0 ${
+              settings.voiceEnabled ? "bg-sky-500" : "bg-stone-300"
+            }`}
+          />
+        </button>
+
         <button
           type="button"
           onClick={onToggleBgm}
@@ -122,7 +171,7 @@ export function AudioControls({
           onClick={onToggleSfx}
           aria-pressed={settings.sfxEnabled}
           aria-label={`Kesan bunyi ${settings.sfxEnabled ? "hidup" : "mati"}`}
-          className={`${dockBtnBase} ${
+          className={`hidden sm:inline-flex ${dockBtnBase} ${
             settings.sfxEnabled
               ? "bg-white text-stone-900 shadow-xs border border-[#E5DAC5]"
               : "bg-transparent text-stone-500 hover:bg-white/60"
@@ -162,7 +211,7 @@ export function AudioControls({
           }}
           aria-expanded={panelOpen}
           aria-controls="pelarasan-bunyi-panel"
-          aria-label="Pelarasan tahap bunyi"
+          aria-label="Pelarasan tahap suara dan bunyi"
           className={`${dockBtnBase} ${
             panelOpen
               ? "bg-emerald-700 text-white shadow-xs"
@@ -179,8 +228,8 @@ export function AudioControls({
         <div
           id="pelarasan-bunyi-panel"
           role="dialog"
-          aria-label="Pelarasan Bunyi Permainan"
-          className="absolute right-0 top-full mt-2.5 w-[min(19.5rem,calc(100vw-1.5rem))] rounded-3xl surface-cream-panel p-4 z-40 text-stone-800"
+          aria-label="Pelarasan Suara dan Bunyi Permainan"
+          className="absolute right-0 top-full mt-2.5 w-[min(20.5rem,calc(100vw-1.5rem))] rounded-3xl surface-cream-panel p-4 z-40 text-stone-800"
         >
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-200/90">
             <div className="inline-flex items-center gap-2">
@@ -189,7 +238,7 @@ export function AudioControls({
                 aria-hidden="true"
               />
               <h3 className="font-display text-base font-bold text-stone-900">
-                Pelarasan Bunyi
+                Pelarasan Suara &amp; Bunyi
               </h3>
             </div>
             <button
@@ -206,6 +255,56 @@ export function AudioControls({
           </div>
 
           <div className="mt-3.5 space-y-4">
+            {/* Bahasa Melayu Voice Slider */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="slider-voice"
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-stone-800"
+                >
+                  {settings.voiceEnabled ? (
+                    <Mic
+                      className="h-4 w-4 text-sky-600 shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <MicOff
+                      className="h-4 w-4 text-stone-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>Suara Bahasa Melayu</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-sky-800 tabular-nums w-9 text-right">
+                    {voicePercent}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onToggleVoice}
+                    className={`min-h-[28px] px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      settings.voiceEnabled
+                        ? "bg-sky-600 text-white"
+                        : "bg-stone-200 text-stone-600"
+                    }`}
+                  >
+                    {settings.voiceEnabled ? "HIDUP" : "MATI"}
+                  </button>
+                </div>
+              </div>
+              <input
+                id="slider-voice"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={voicePercent}
+                onChange={(e) => onChangeVoiceVolume(Number(e.target.value) / 100)}
+                aria-label="Tahap kelantangan suara Bahasa Melayu"
+                className="w-full h-2.5 rounded-full accent-sky-600 cursor-pointer"
+              />
+            </div>
+
             {/* BGM Slider */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -299,14 +398,14 @@ export function AudioControls({
             <div className="pt-2 border-t border-stone-200/90 grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={onTestSfx}
-                className="btn-3d-cream inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-900 cursor-pointer active:translate-y-0.5"
+                onClick={onTestVoice}
+                className="btn-3d-cream inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold text-sky-900 cursor-pointer active:translate-y-0.5"
               >
                 <Sparkles
-                  className="h-3.5 w-3.5 text-amber-600 shrink-0"
+                  className="h-3.5 w-3.5 text-sky-600 shrink-0"
                   aria-hidden="true"
                 />
-                <span>Cuba Bunyi</span>
+                <span>Cuba Suara BM</span>
               </button>
 
               <button

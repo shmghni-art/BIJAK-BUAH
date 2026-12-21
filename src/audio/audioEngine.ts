@@ -1,25 +1,33 @@
 export interface AudioSettings {
   bgmEnabled: boolean;
   sfxEnabled: boolean;
+  voiceEnabled: boolean;
   bgmVolume: number; // 0.0 to 1.0
   sfxVolume: number; // 0.0 to 1.0
+  voiceVolume: number; // 0.0 to 1.0
 }
 
 export type SfxKind = "correct" | "wrong" | "click" | "complete";
 
 type SettingsListener = (settings: AudioSettings) => void;
+type SpeakingListener = (speaking: boolean) => void;
 
 const STORAGE_KEY = "kebun-buah-audio-settings-v1";
 
-// Balanced volume ceiling: lively cheerful BGM + sparkling crisp SFX, never harsh on children's ears.
-const BGM_MAX_GAIN = 0.28;
-const SFX_MAX_GAIN = 0.54;
+// Balanced volume ceiling: lively cheerful BGM + crisp SFX + clear Bahasa Melayu Malaysia voice.
+const BGM_MAX_GAIN = 0.25;
+const BGM_DUCK_FACTOR = 0.32;
+const SFX_MAX_GAIN = 0.52;
+const VOICE_MAX_GAIN = 1.0;
+const VOICE_BUFFER_CACHE_LIMIT = 40;
 
 const DEFAULT_SETTINGS: AudioSettings = {
   bgmEnabled: true,
   sfxEnabled: true,
-  bgmVolume: 0.75,
+  voiceEnabled: true,
+  bgmVolume: 0.7,
   sfxVolume: 0.85,
+  voiceVolume: 0.95,
 };
 
 function clampUnit(value: unknown, fallback: number): number {
@@ -41,8 +49,10 @@ function loadStoredSettings(): AudioSettings {
     return {
       bgmEnabled: parsed.bgmEnabled !== false,
       sfxEnabled: parsed.sfxEnabled !== false,
+      voiceEnabled: parsed.voiceEnabled !== false,
       bgmVolume: clampUnit(parsed.bgmVolume, DEFAULT_SETTINGS.bgmVolume),
       sfxVolume: clampUnit(parsed.sfxVolume, DEFAULT_SETTINGS.sfxVolume),
+      voiceVolume: clampUnit(parsed.voiceVolume, DEFAULT_SETTINGS.voiceVolume),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -728,6 +738,7 @@ class GameAudioEngine {
   private masterLimiter: DynamicsCompressorNode | null = null;
   private bgmGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
+  private voiceGain: GainNode | null = null;
 
   private bgmBuffer: AudioBuffer | null = null;
   private bgmSource: AudioBufferSourceNode | null = null;
@@ -736,6 +747,17 @@ class GameAudioEngine {
   private sfxBuffers: Record<SfxKind, AudioBuffer> | null = null;
   private sfxRenderPromise: Promise<Record<SfxKind, AudioBuffer> | null> | null =
     null;
+
+  // Single-channel Bahasa Melayu voice playback (zero overlapping voices)
+  private voiceBufferCache = new Map<string, AudioBuffer>();
+  private voiceDecodeInFlight = new Map<string, Promise<AudioBuffer | null>>();
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private activeVoiceHtmlAudio: HTMLAudioElement | null = null;
+  private voiceSpeakToken = 0;
+  private voiceEndResolver: (() => void) | null = null;
+  private isVoiceDucking = false;
+  private isSpeaking = false;
+  private speakingListeners = new Set<SpeakingListener>();
 
   private bgmShouldPlay = false;
   private bgmStartToken = 0;
@@ -750,12 +772,39 @@ class GameAudioEngine {
     return { ...this.settings };
   }
 
+  public getIsSpeaking(): boolean {
+    return this.isSpeaking;
+  }
+
   public subscribeSettings(listener: SettingsListener): () => void {
     this.settingsListeners.add(listener);
     listener(this.getSettings());
     return () => {
       this.settingsListeners.delete(listener);
     };
+  }
+
+  public subscribeSpeaking(listener: SpeakingListener): () => void {
+    this.speakingListeners.add(listener);
+    listener(this.isSpeaking);
+    return () => {
+      this.speakingListeners.delete(listener);
+    };
+  }
+
+  private setSpeakingState(speaking: boolean): void {
+    if (this.isSpeaking === speaking) return;
+    this.isSpeaking = speaking;
+    this.speakingListeners.forEach((fn) => fn(speaking));
+    this.updateBgmDucking(speaking);
+  }
+
+  private updateBgmDucking(duck: boolean): void {
+    if (this.isVoiceDucking === duck) return;
+    this.isVoiceDucking = duck;
+    if (this.bgmSource && this.settings.bgmEnabled && this.settings.bgmVolume > 0) {
+      this.rampBgmGain(this.getEffectiveBgmGain(), duck ? 0.12 : 0.32);
+    }
   }
 
   private emitSettings(): void {
@@ -765,11 +814,19 @@ class GameAudioEngine {
   }
 
   private getEffectiveBgmGain(): number {
-    return this.settings.bgmEnabled ? this.settings.bgmVolume * BGM_MAX_GAIN : 0;
+    if (!this.settings.bgmEnabled) return 0;
+    const base = this.settings.bgmVolume * BGM_MAX_GAIN;
+    return this.isVoiceDucking ? base * BGM_DUCK_FACTOR : base;
   }
 
   private getEffectiveSfxGain(): number {
     return this.settings.sfxEnabled ? this.settings.sfxVolume * SFX_MAX_GAIN : 0;
+  }
+
+  private getEffectiveVoiceGain(): number {
+    return this.settings.voiceEnabled
+      ? this.settings.voiceVolume * VOICE_MAX_GAIN
+      : 0;
   }
 
   private isContextRunning(ctx: AudioContext): boolean {
@@ -820,9 +877,9 @@ class GameAudioEngine {
     };
 
     document.addEventListener("visibilitychange", () => {
-      if (!this.ctx) return;
       if (document.visibilityState === "hidden") {
-        if (this.isContextRunning(this.ctx)) {
+        this.stopVoice();
+        if (this.ctx && this.isContextRunning(this.ctx)) {
           void this.ctx.suspend().catch(() => {});
         }
       } else if (document.visibilityState === "visible") {
@@ -865,6 +922,10 @@ class GameAudioEngine {
     this.sfxGain = ctx.createGain();
     this.sfxGain.gain.value = this.getEffectiveSfxGain();
     this.sfxGain.connect(destinationNode);
+
+    this.voiceGain = ctx.createGain();
+    this.voiceGain.gain.value = this.getEffectiveVoiceGain();
+    this.voiceGain.connect(destinationNode);
 
     this.bindVisibilityHandler();
     return ctx;
@@ -1100,9 +1161,310 @@ class GameAudioEngine {
     }
   }
 
+  public setVoiceEnabled(enabled: boolean): void {
+    this.settings.voiceEnabled = enabled;
+    if (enabled && this.settings.voiceVolume === 0) {
+      this.settings.voiceVolume = DEFAULT_SETTINGS.voiceVolume;
+    }
+    this.emitSettings();
+
+    if (this.ctx && this.voiceGain) {
+      const now = this.ctx.currentTime;
+      this.voiceGain.gain.setValueAtTime(this.getEffectiveVoiceGain(), now);
+    }
+    if (!enabled) {
+      this.stopVoice();
+    }
+  }
+
+  public setVoiceVolume(volume: number): void {
+    const clamped = clampUnit(volume, DEFAULT_SETTINGS.voiceVolume);
+    this.settings.voiceVolume = clamped;
+    this.settings.voiceEnabled = clamped > 0;
+    this.emitSettings();
+
+    if (this.ctx && this.voiceGain) {
+      const now = this.ctx.currentTime;
+      this.voiceGain.gain.setValueAtTime(this.getEffectiveVoiceGain(), now);
+    }
+    if (this.activeVoiceHtmlAudio) {
+      this.activeVoiceHtmlAudio.volume = Math.max(0, Math.min(1, clamped));
+    }
+    if (clamped <= 0) {
+      this.stopVoice();
+    }
+  }
+
   public setAllMuted(muted: boolean): void {
     this.setBgmEnabled(!muted);
     this.setSfxEnabled(!muted);
+    this.setVoiceEnabled(!muted);
+  }
+
+  public stopVoice(): void {
+    this.voiceSpeakToken += 1;
+
+    if (this.activeVoiceSource) {
+      const src = this.activeVoiceSource;
+      this.activeVoiceSource = null;
+      src.onended = null;
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore already-stopped source
+      }
+    }
+
+    if (this.activeVoiceHtmlAudio) {
+      const audio = this.activeVoiceHtmlAudio;
+      this.activeVoiceHtmlAudio = null;
+      audio.onended = null;
+      audio.onerror = null;
+      try {
+        audio.pause();
+        audio.currentTime = 0;
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    this.setSpeakingState(false);
+
+    if (this.voiceEndResolver) {
+      const resolve = this.voiceEndResolver;
+      this.voiceEndResolver = null;
+      resolve();
+    }
+  }
+
+  private rememberVoiceBuffer(url: string, buffer: AudioBuffer): void {
+    if (this.voiceBufferCache.has(url)) {
+      this.voiceBufferCache.delete(url);
+    }
+    this.voiceBufferCache.set(url, buffer);
+    if (this.voiceBufferCache.size > VOICE_BUFFER_CACHE_LIMIT) {
+      const oldestKey = this.voiceBufferCache.keys().next().value;
+      if (oldestKey) {
+        this.voiceBufferCache.delete(oldestKey);
+      }
+    }
+  }
+
+  private async loadVoiceBuffer(url: string): Promise<AudioBuffer | null> {
+    const cached = this.voiceBufferCache.get(url);
+    if (cached) return cached;
+
+    const existing = this.voiceDecodeInFlight.get(url);
+    if (existing) return existing;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+
+    const promise = (async (): Promise<AudioBuffer | null> => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const arrayBuf = await res.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+        this.rememberVoiceBuffer(url, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.voiceDecodeInFlight.delete(url);
+      }
+    })();
+
+    this.voiceDecodeInFlight.set(url, promise);
+    return promise;
+  }
+
+  /**
+   * Quietly pre-decodes upcoming Bahasa Melayu voice clips into memory so
+   * transitions between quiz questions have zero audio latency.
+   */
+  public preloadVoice(urls: string[]): void {
+    if (!this.settings.voiceEnabled || typeof window === "undefined") return;
+    for (const url of urls) {
+      if (!url || this.voiceBufferCache.has(url)) continue;
+      void this.loadVoiceBuffer(url);
+    }
+  }
+
+  private playHtmlAudioFallback(
+    url: string,
+    token: number
+  ): Promise<boolean> {
+    if (typeof Audio === "undefined") return Promise.resolve(false);
+
+    return new Promise<boolean>((resolve) => {
+      try {
+        const audio = new Audio(url);
+        audio.preload = "auto";
+        audio.volume = Math.max(0, Math.min(1, this.settings.voiceVolume));
+        this.activeVoiceHtmlAudio = audio;
+
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          if (this.activeVoiceHtmlAudio === audio) {
+            this.activeVoiceHtmlAudio = null;
+          }
+          if (token === this.voiceSpeakToken) {
+            this.setSpeakingState(false);
+          }
+          resolve(ok);
+        };
+
+        audio.onended = () => finish(true);
+        audio.onerror = () => finish(false);
+
+        this.setSpeakingState(true);
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(() => finish(false));
+        }
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  private speakBrowserMalayFallback(
+    text: string,
+    token: number
+  ): Promise<void> {
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      typeof SpeechSynthesisUtterance === "undefined"
+    ) {
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolve) => {
+      try {
+        const voices = window.speechSynthesis.getVoices();
+        // Strictly pick a Malay (ms-MY / ms) voice only — never fall back to an English accent
+        const malayVoice =
+          voices.find((v) => v.lang.toLowerCase() === "ms-my") ||
+          voices.find((v) => v.lang.toLowerCase().startsWith("ms"));
+        if (!malayVoice) {
+          resolve();
+          return;
+        }
+
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.voice = malayVoice;
+        utter.lang = "ms-MY";
+        utter.rate = 0.92;
+        utter.pitch = 1.05;
+        utter.volume = Math.max(0, Math.min(1, this.settings.voiceVolume));
+
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (token === this.voiceSpeakToken) {
+            this.setSpeakingState(false);
+          }
+          resolve();
+        };
+
+        utter.onend = finish;
+        utter.onerror = finish;
+
+        this.setSpeakingState(true);
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utter);
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  /**
+   * Plays a consistent bundled Bahasa Melayu Malaysia voice clip (ms-MY-YasminNeural).
+   * Cancels any previous clip cleanly so voices never overlap, and gently ducks BGM while speaking.
+   */
+  public async speakClip(url: string, fallbackText?: string): Promise<void> {
+    if (!this.settings.voiceEnabled || this.settings.voiceVolume <= 0) {
+      return;
+    }
+
+    this.stopVoice();
+    const token = this.voiceSpeakToken;
+
+    const ctx = this.ensureContext();
+    if (ctx && this.voiceGain) {
+      if (!this.isContextRunning(ctx)) {
+        await this.resumeContextIfNeeded(ctx);
+      }
+      if (token !== this.voiceSpeakToken || !this.settings.voiceEnabled) return;
+
+      const buffer = await this.loadVoiceBuffer(url);
+      if (token !== this.voiceSpeakToken || !this.settings.voiceEnabled) return;
+
+      if (buffer && this.isContextRunning(ctx) && this.voiceGain) {
+        await new Promise<void>((resolve) => {
+          this.voiceEndResolver = resolve;
+          const src = ctx.createBufferSource();
+          src.buffer = buffer;
+          src.connect(this.voiceGain!);
+          this.activeVoiceSource = src;
+          this.setSpeakingState(true);
+
+          const finish = () => {
+            if (this.activeVoiceSource === src) {
+              this.activeVoiceSource = null;
+            }
+            try {
+              src.disconnect();
+            } catch {
+              // Ignore
+            }
+            if (token === this.voiceSpeakToken) {
+              this.setSpeakingState(false);
+            }
+            if (this.voiceEndResolver === resolve) {
+              this.voiceEndResolver = null;
+            }
+            resolve();
+          };
+
+          src.onended = finish;
+          try {
+            src.start(0);
+          } catch {
+            finish();
+          }
+        });
+        return;
+      }
+    }
+
+    if (token !== this.voiceSpeakToken || !this.settings.voiceEnabled) return;
+
+    // Fallback 1: HTMLAudioElement for the same bundled ms-MY clip
+    const htmlPlayed = await this.playHtmlAudioFallback(url, token);
+    if (htmlPlayed || token !== this.voiceSpeakToken) return;
+
+    // Fallback 2: Device ms-MY SpeechSynthesis only if a true Malay voice exists
+    if (fallbackText) {
+      await this.speakBrowserMalayFallback(fallbackText, token);
+    }
   }
 
   public async playSfx(kind: SfxKind): Promise<void> {

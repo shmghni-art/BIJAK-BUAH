@@ -81,10 +81,10 @@ export function HomeHeroStage({
     totalFruits > 0 ? Math.min(100, Math.round((discoveredCount / totalFruits) * 100)) : 0;
 
   const handleTapHeroFruit = (fruit: FruitItem) => {
-    // onSelectSpotlightFruit handles audio unlock, single click SFX & BGM start
+    // onSelectSpotlightFruit handles audio unlock, single click SFX, BM voice & BGM start
     const nextSeq = Date.now();
     setPoppedFruit({ id: fruit.id, seq: nextSeq });
-    setActiveFruitName(fruit.name);
+    setActiveFruitName(fruit.spokenName);
     onSelectSpotlightFruit(fruit);
     if (popTimerRef.current !== null) {
       window.clearTimeout(popTimerRef.current);
@@ -167,7 +167,7 @@ export function HomeHeroStage({
             <span className="truncate">
               {activeFruitName
                 ? `Wah! Ini buah ${activeFruitName}!`
-                : "Ketik buah untuk lihat lompat!"}
+                : "Tekan buah untuk dengar nama!"}
             </span>
           </span>
 
@@ -194,7 +194,7 @@ export function HomeHeroStage({
                 key={`${fruit.id}-${idx}`}
                 type="button"
                 onClick={() => handleTapHeroFruit(fruit)}
-                aria-label={`Kenali buah ${fruit.name}`}
+                aria-label={`Kenali dan dengar sebutan buah ${fruit.spokenName}`}
                 className="group relative flex flex-col items-center justify-end focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded-2xl py-1 cursor-pointer"
               >
                 {/* Sparkle Confetti Burst when Child Taps a Fruit */}
@@ -287,8 +287,9 @@ export function HomeHeroStage({
         </div>
 
         <p className="mt-2 text-sm sm:text-[15px] text-stone-600 leading-relaxed">
-          Jom kenal buah-buahan Malaysia! Baca arahan mudah, kemudian pilih
-          gambar buah 3D yang betul untuk kumpul bintang.
+          Jom kenal buah-buahan Malaysia! Dengar suara Bahasa Melayu atau baca
+          arahan mudah, kemudian pilih gambar buah 3D yang betul untuk kumpul
+          bintang.
         </p>
       </div>
     </div>

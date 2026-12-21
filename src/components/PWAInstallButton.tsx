@@ -132,7 +132,7 @@ export function OfflineReadinessPanel({
             />
             <span>
               100% Luar Talian · {status.imagesCached}/{status.imagesTotal} buah
-              3D + muzik &amp; bunyi
+              3D + suara BM &amp; muzik
             </span>
           </span>
         ) : status.isCachingAssets ? (
@@ -143,7 +143,8 @@ export function OfflineReadinessPanel({
             />
             <span>
               Menyimpan aset tempatan: {status.imagesCached}/
-              {status.imagesTotal} buah 3D...
+              {status.imagesTotal} buah · {status.voiceCached}/
+              {status.voiceTotal} suara...
             </span>
           </span>
         ) : !status.isOnline ? (
@@ -154,7 +155,7 @@ export function OfflineReadinessPanel({
             />
             <span>
               Mod Luar Talian · {status.imagesCached}/{status.imagesTotal} buah
-              3D + muzik &amp; bunyi
+              3D + suara BM
             </span>
           </span>
         ) : (
@@ -170,21 +171,29 @@ export function OfflineReadinessPanel({
             <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               Simpan semua aset luar talian ({status.imagesCached}/
-              {status.imagesTotal} buah 3D + bunyi)
+              {status.imagesTotal} buah + {status.voiceCached}/{status.voiceTotal}{" "}
+              suara)
             </span>
           </button>
         )}
 
         <span className="text-[11px] font-medium text-stone-500 tabular-nums shrink-0">
-          ~4.3 MB
+          {status.isNativeApp ? "APK Luar Talian" : "~7.5 MB"}
         </span>
       </div>
     </div>
   );
 }
 
-export function OfflineBanner({ isOnline }: { isOnline: boolean }) {
-  if (isOnline) return null;
+export function OfflineBanner({
+  isOnline,
+  isNativeApp = false,
+}: {
+  isOnline: boolean;
+  isNativeApp?: boolean;
+}) {
+  // Aplikasi APK Android dibungkus 100% luar talian; tidak perlu tunjuk amaran tanpa internet
+  if (isOnline || isNativeApp) return null;
 
   return (
     <div
@@ -196,7 +205,7 @@ export function OfflineBanner({ isOnline }: { isOnline: boolean }) {
         className="h-3.5 w-3.5 shrink-0 text-amber-300"
         aria-hidden="true"
       />
-      <span>Mod Luar Talian — bunyi &amp; 50 buah 3D aktif 100%</span>
+      <span>Mod Luar Talian — suara BM &amp; 50 buah 3D aktif 100%</span>
     </div>
   );
 }

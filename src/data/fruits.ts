@@ -562,7 +562,7 @@ export const FRUITS: FruitItem[] = [
 ];
 
 // Deterministic warm Bahasa Melayu Malaysia question patterns (one consistent phrase per fruit
-// so server & client caches hit 100% and never say "buah buah ...").
+// so bundled offline voice clips & PWA caches hit 100% and never say "buah buah ...").
 const QUESTION_TEMPLATES: Array<(spokenName: string) => string> = [
   (n) => `Mana satu buah ${n}?`,
   (n) => `Adik, cuba cari buah ${n}!`,
@@ -571,6 +571,29 @@ const QUESTION_TEMPLATES: Array<(spokenName: string) => string> = [
   (n) => `Cuba tekan buah ${n}!`,
   (n) => `Boleh adik cari buah ${n}?`,
 ];
+
+const CORRECT_TEMPLATES: Array<(spokenName: string) => string> = [
+  (n) => `Betul! Ini buah ${n}!`,
+  (n) => `Pandai! Ini buah ${n}!`,
+  (n) => `Syabas! Ini buah ${n}!`,
+  (n) => `Hebat! Ini buah ${n}!`,
+];
+
+export const VOICE_ASSET_BASE = "/src/assets/audio/voice";
+
+export const UI_VOICE_CLIPS = {
+  wrong1: `${VOICE_ASSET_BASE}/ui-wrong-1.mp3`,
+  wrong2: `${VOICE_ASSET_BASE}/ui-wrong-2.mp3`,
+  wrong3: `${VOICE_ASSET_BASE}/ui-wrong-3.mp3`,
+  complete: `${VOICE_ASSET_BASE}/ui-complete.mp3`,
+  welcome: `${VOICE_ASSET_BASE}/ui-welcome.mp3`,
+} as const;
+
+export const WRONG_FEEDBACK_MESSAGES = [
+  "Cuba lagi ya, adik!",
+  "Hampir tepat! Cuba pilih buah yang lain.",
+  "Tidak mengapa, cuba lagi ya!",
+] as const;
 
 const FRUIT_INDEX_MAP = new Map<string, number>(
   FRUITS.map((fruit, idx) => [fruit.id, idx])
@@ -582,8 +605,44 @@ export function getFruitQuestionPrompt(fruit: FruitItem): string {
   return tpl(fruit.spokenName);
 }
 
+export function getFruitCorrectPrompt(fruit: FruitItem): string {
+  const idx = FRUIT_INDEX_MAP.get(fruit.id) ?? 0;
+  const tpl = CORRECT_TEMPLATES[idx % CORRECT_TEMPLATES.length];
+  return tpl(fruit.spokenName);
+}
+
 export function getFruitPreviewPrompt(fruit: FruitItem): string {
   return `Ini buah ${fruit.spokenName}!`;
+}
+
+export function getFruitPreviewVoiceUrl(fruit: FruitItem): string {
+  return `${VOICE_ASSET_BASE}/preview-${fruit.id}.mp3`;
+}
+
+export function getFruitQuestionVoiceUrl(fruit: FruitItem): string {
+  return `${VOICE_ASSET_BASE}/question-${fruit.id}.mp3`;
+}
+
+export function getFruitCorrectVoiceUrl(fruit: FruitItem): string {
+  return `${VOICE_ASSET_BASE}/correct-${fruit.id}.mp3`;
+}
+
+export function getAllVoiceClipUrls(): string[] {
+  const urls: string[] = [
+    UI_VOICE_CLIPS.wrong1,
+    UI_VOICE_CLIPS.wrong2,
+    UI_VOICE_CLIPS.wrong3,
+    UI_VOICE_CLIPS.complete,
+    UI_VOICE_CLIPS.welcome,
+  ];
+  for (const fruit of FRUITS) {
+    urls.push(
+      getFruitPreviewVoiceUrl(fruit),
+      getFruitQuestionVoiceUrl(fruit),
+      getFruitCorrectVoiceUrl(fruit)
+    );
+  }
+  return urls;
 }
 
 export function getFruitsByCategory(category: FruitCategoryId): FruitItem[] {

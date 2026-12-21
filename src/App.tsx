@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  Volume2,
   X,
 } from "lucide-react";
 import {
@@ -31,7 +32,14 @@ import {
   buildRoundQuestions,
   FRUIT_CATEGORIES,
   FRUITS,
+  getFruitCorrectPrompt,
+  getFruitCorrectVoiceUrl,
+  getFruitPreviewPrompt,
+  getFruitPreviewVoiceUrl,
+  getFruitQuestionVoiceUrl,
   getFruitsByCategory,
+  UI_VOICE_CLIPS,
+  WRONG_FEEDBACK_MESSAGES,
   type FruitCategoryId,
   type FruitItem,
   type QuizQuestion,
@@ -138,6 +146,10 @@ export default function App() {
   const [wrongAttempts, setWrongAttempts] = useState<Record<string, boolean>>(
     {}
   );
+  const [wrongFeedbackText, setWrongFeedbackText] = useState<string | null>(
+    null
+  );
+  const [firstTryCount, setFirstTryCount] = useState<number>(0);
   const [wobbleFruitId, setWobbleFruitId] = useState<string | null>(null);
   const [previewFruitId, setPreviewFruitId] = useState<string | null>(null);
   const [infoModalTab, setInfoModalTab] = useState<GameInfoTab | null>(null);
@@ -147,14 +159,18 @@ export default function App() {
     offlineManager.getSnapshot()
   );
 
-  // Audio reactive state (BGM & SFX only — tanpa suara pertuturan)
+  // Audio reactive state (Suara BM Malaysia konsisten, Muzik Latar & Kesan Bunyi)
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() =>
     audioEngine.getSettings()
+  );
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(() =>
+    audioEngine.getIsSpeaking()
   );
 
   // Refs to coordinate clean transitions
   const advanceTimerRef = useRef<number | null>(null);
   const wobbleTimerRef = useRef<number | null>(null);
+  const wrongVoiceIndexRef = useRef<number>(0);
   const activeRunTokenRef = useRef<number>(0);
   const [dbHydrated, setDbHydrated] = useState<boolean>(false);
 
@@ -249,8 +265,10 @@ export default function App() {
 
   useEffect(() => {
     const unsubSettings = audioEngine.subscribeSettings(setAudioSettings);
+    const unsubSpeaking = audioEngine.subscribeSpeaking(setIsSpeaking);
     return () => {
       unsubSettings();
+      unsubSpeaking();
     };
   }, []);
 
@@ -260,6 +278,7 @@ export default function App() {
       activeRunTokenRef.current += 1;
       if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
       if (wobbleTimerRef.current) window.clearTimeout(wobbleTimerRef.current);
+      audioEngine.stopVoice();
       audioEngine.stopBgm();
     };
   }, []);
@@ -301,6 +320,26 @@ export default function App() {
     }
   }, []);
 
+  const handleToggleVoice = useCallback(() => {
+    void audioEngine.unlock();
+    const next = !audioEngine.getSettings().voiceEnabled;
+    audioEngine.setVoiceEnabled(next);
+    void audioEngine.playSfx("click");
+    if (next) {
+      if (gameState === "PLAYING" && currentQuestion && solvedFruitId === null) {
+        void audioEngine.speakClip(
+          getFruitQuestionVoiceUrl(currentQuestion.target),
+          currentQuestion.promptText
+        );
+      } else {
+        void audioEngine.speakClip(
+          UI_VOICE_CLIPS.welcome,
+          "Selamat datang ke lima puluh jenis buah! Jom main!"
+        );
+      }
+    }
+  }, [gameState, currentQuestion, solvedFruitId]);
+
   const handleToggleBgm = useCallback(() => {
     void audioEngine.unlock();
     const next = !audioEngine.getSettings().bgmEnabled;
@@ -317,6 +356,11 @@ export default function App() {
     }
   }, []);
 
+  const handleChangeVoiceVolume = useCallback((volume: number) => {
+    void audioEngine.unlock();
+    audioEngine.setVoiceVolume(volume);
+  }, []);
+
   const handleChangeBgmVolume = useCallback((volume: number) => {
     void audioEngine.unlock();
     audioEngine.setBgmVolume(volume);
@@ -327,6 +371,25 @@ export default function App() {
     audioEngine.setSfxVolume(volume);
   }, []);
 
+  const handleTestVoice = useCallback(() => {
+    void audioEngine.unlock();
+    audioEngine.ensureBgmIfEnabled();
+    if (!audioEngine.getSettings().voiceEnabled) {
+      audioEngine.setVoiceEnabled(true);
+    }
+    if (gameState === "PLAYING" && currentQuestion) {
+      void audioEngine.speakClip(
+        getFruitQuestionVoiceUrl(currentQuestion.target),
+        currentQuestion.promptText
+      );
+    } else {
+      void audioEngine.speakClip(
+        UI_VOICE_CLIPS.welcome,
+        "Selamat datang ke lima puluh jenis buah! Jom main!"
+      );
+    }
+  }, [gameState, currentQuestion]);
+
   const handleTestSfx = useCallback(() => {
     void audioEngine.unlock();
     void audioEngine.playSfx("click");
@@ -336,15 +399,64 @@ export default function App() {
   const handleToggleMuteAll = useCallback(() => {
     void audioEngine.unlock();
     const current = audioEngine.getSettings();
-    const shouldMute = current.bgmEnabled || current.sfxEnabled;
+    const shouldMute =
+      current.voiceEnabled || current.bgmEnabled || current.sfxEnabled;
     audioEngine.setAllMuted(shouldMute);
     if (!shouldMute) {
       void audioEngine.playSfx("click");
     }
   }, []);
 
+  const handleReplayQuestionVoice = useCallback(() => {
+    if (!currentQuestion) return;
+    void audioEngine.unlock();
+    audioEngine.ensureBgmIfEnabled();
+    if (!audioEngine.getSettings().voiceEnabled) {
+      audioEngine.setVoiceEnabled(true);
+    }
+    void audioEngine.speakClip(
+      getFruitQuestionVoiceUrl(currentQuestion.target),
+      currentQuestion.promptText
+    );
+  }, [currentQuestion]);
+
+  // Auto-speak Bahasa Melayu question when entering a new question + preload upcoming clips
+  useEffect(() => {
+    if (gameState !== "PLAYING" || !currentQuestion || solvedFruitId !== null) {
+      return;
+    }
+
+    const runToken = activeRunTokenRef.current;
+    const questionVoiceUrl = getFruitQuestionVoiceUrl(currentQuestion.target);
+
+    // Preload current celebration clip & next question clip for instant seamless audio
+    const preloadUrls = [
+      getFruitCorrectVoiceUrl(currentQuestion.target),
+      UI_VOICE_CLIPS.wrong1,
+      UI_VOICE_CLIPS.wrong2,
+      UI_VOICE_CLIPS.wrong3,
+    ];
+    const nextQuestion = questions[questionIndex + 1];
+    if (nextQuestion) {
+      preloadUrls.push(getFruitQuestionVoiceUrl(nextQuestion.target));
+    } else {
+      preloadUrls.push(UI_VOICE_CLIPS.complete);
+    }
+    audioEngine.preloadVoice(preloadUrls);
+
+    const speakTimer = window.setTimeout(() => {
+      if (activeRunTokenRef.current !== runToken) return;
+      void audioEngine.speakClip(questionVoiceUrl, currentQuestion.promptText);
+    }, 180);
+
+    return () => {
+      window.clearTimeout(speakTimer);
+    };
+  }, [gameState, roundId, questionIndex, currentQuestion, solvedFruitId, questions]);
+
   const startNewRound = useCallback(async () => {
     clearPendingTimers();
+    audioEngine.stopVoice();
     activeRunTokenRef.current += 1;
 
     await audioEngine.unlock();
@@ -365,8 +477,10 @@ export default function App() {
     setQuestions(newQuestions);
     setQuestionIndex(0);
     setStarsEarned(0);
+    setFirstTryCount(0);
     setSolvedFruitId(null);
     setWrongAttempts({});
+    setWrongFeedbackText(null);
     setWobbleFruitId(null);
     setRoundId((prev) => prev + 1);
     setGameState("PLAYING");
@@ -387,6 +501,7 @@ export default function App() {
     }
 
     clearPendingTimers();
+    audioEngine.stopVoice();
     activeRunTokenRef.current += 1;
 
     await audioEngine.unlock();
@@ -396,16 +511,42 @@ export default function App() {
       void audioEngine.startBgm();
     }
 
-    const safeIndex = Math.min(
+    let safeIndex = Math.min(
       Math.max(0, resumableSession.questionIndex),
       hydrated.length - 1
     );
+    let safeSolvedId = resumableSession.solvedFruitId;
+    let safeWrongAttempts = resumableSession.wrongAttempts || {};
+
+    // Prevent softlock if player exited right after solving a question before auto-advance completed
+    if (safeSolvedId !== null) {
+      if (safeIndex < hydrated.length - 1) {
+        safeIndex += 1;
+        safeSolvedId = null;
+        safeWrongAttempts = {};
+      } else {
+        setQuestions(hydrated);
+        setStarsEarned(Math.max(resumableSession.starsEarned, hydrated.length));
+        setFirstTryCount(resumableSession.starsEarned);
+        setResumableSession(null);
+        setCompletedRounds((prev) => prev + 1);
+        setGameState("GAME_OVER");
+        void audioEngine.playSfx("complete");
+        void audioEngine.speakClip(
+          UI_VOICE_CLIPS.complete,
+          "Tahniah, adik hebat! Semua buah berjaya dijumpai!"
+        );
+        return;
+      }
+    }
 
     setQuestions(hydrated);
     setQuestionIndex(safeIndex);
     setStarsEarned(resumableSession.starsEarned);
-    setSolvedFruitId(resumableSession.solvedFruitId);
-    setWrongAttempts(resumableSession.wrongAttempts || {});
+    setFirstTryCount(resumableSession.starsEarned);
+    setSolvedFruitId(safeSolvedId);
+    setWrongAttempts(safeWrongAttempts);
+    setWrongFeedbackText(null);
     setWobbleFruitId(null);
     setRoundId(resumableSession.roundId + 1);
     setGameState("PLAYING");
@@ -413,22 +554,31 @@ export default function App() {
 
   const handleReturnHome = useCallback(() => {
     clearPendingTimers();
+    audioEngine.stopVoice();
     activeRunTokenRef.current += 1;
     void audioEngine.unlock();
     void audioEngine.playSfx("click");
     audioEngine.ensureBgmIfEnabled();
     if (gameState === "PLAYING" && questions.length > 0) {
-      setResumableSession({
-        roundId,
-        questions: serializeQuestions(questions),
-        questionIndex,
-        starsEarned,
-        solvedFruitId,
-        wrongAttempts,
-      });
+      // Save cleanly; if current question was already solved, advance saved index so resume never softlocks
+      const alreadySolved = solvedFruitId !== null;
+      const isLast = questionIndex >= questions.length - 1;
+      if (alreadySolved && isLast) {
+        setResumableSession(null);
+      } else {
+        setResumableSession({
+          roundId,
+          questions: serializeQuestions(questions),
+          questionIndex: alreadySolved ? questionIndex + 1 : questionIndex,
+          starsEarned,
+          solvedFruitId: null,
+          wrongAttempts: alreadySolved ? {} : wrongAttempts,
+        });
+      }
     }
     setSolvedFruitId(null);
     setWrongAttempts({});
+    setWrongFeedbackText(null);
     setWobbleFruitId(null);
     setGameState("TITLE_MENU");
   }, [
@@ -447,6 +597,10 @@ export default function App() {
     void audioEngine.playSfx("click");
     audioEngine.ensureBgmIfEnabled();
     setPreviewFruitId(fruit.id);
+    void audioEngine.speakClip(
+      getFruitPreviewVoiceUrl(fruit),
+      getFruitPreviewPrompt(fruit)
+    );
   }, []);
 
   const handleChooseFruit = useCallback(
@@ -459,9 +613,14 @@ export default function App() {
       const isCorrect = fruit.id === currentQuestion.target.id;
 
       if (isCorrect) {
+        const hadWrongBefore = Object.keys(wrongAttempts).length > 0;
         setSolvedFruitId(fruit.id);
+        setWrongFeedbackText(null);
         setStarsEarned((prev) => prev + 1);
         setTotalStarsEarned((prev) => prev + 1);
+        if (!hadWrongBefore) {
+          setFirstTryCount((prev) => prev + 1);
+        }
         void audioEngine.playSfx("correct");
 
         setDiscoveredIds((prev) => {
@@ -474,24 +633,52 @@ export default function App() {
         const runToken = activeRunTokenRef.current;
         const isLastQuestion = questionIndex >= questions.length - 1;
 
-        advanceTimerRef.current = window.setTimeout(() => {
+        const minDelayPromise = new Promise<void>((resolve) => {
+          advanceTimerRef.current = window.setTimeout(resolve, 1150);
+        });
+        const voiceDonePromise = Promise.race([
+          audioEngine.speakClip(
+            getFruitCorrectVoiceUrl(fruit),
+            getFruitCorrectPrompt(fruit)
+          ),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2600)),
+        ]);
+
+        void Promise.all([minDelayPromise, voiceDonePromise]).then(() => {
           if (activeRunTokenRef.current !== runToken) return;
+          advanceTimerRef.current = null;
 
           if (isLastQuestion) {
             setResumableSession(null);
             setCompletedRounds((prev) => prev + 1);
             setGameState("GAME_OVER");
             void audioEngine.playSfx("complete");
+            void audioEngine.speakClip(
+              UI_VOICE_CLIPS.complete,
+              "Tahniah, adik hebat! Semua buah berjaya dijumpai!"
+            );
           } else {
             setSolvedFruitId(null);
             setWrongAttempts({});
+            setWrongFeedbackText(null);
             setWobbleFruitId(null);
             setQuestionIndex((prev) => prev + 1);
           }
-        }, 1050);
+        });
       } else {
-        // Gentle, soft non-scary wrong feedback: short soft tap only, no voice, no scolding
+        // Gentle, soft non-scary wrong feedback + warm Bahasa Melayu encouragement
         void audioEngine.playSfx("wrong");
+        const msgIdx = wrongVoiceIndexRef.current % WRONG_FEEDBACK_MESSAGES.length;
+        wrongVoiceIndexRef.current += 1;
+        const encouragement = WRONG_FEEDBACK_MESSAGES[msgIdx];
+        const wrongClips = [
+          UI_VOICE_CLIPS.wrong1,
+          UI_VOICE_CLIPS.wrong2,
+          UI_VOICE_CLIPS.wrong3,
+        ];
+        setWrongFeedbackText(encouragement);
+        void audioEngine.speakClip(wrongClips[msgIdx], encouragement);
+
         setWrongAttempts((prev) => ({ ...prev, [fruit.id]: true }));
         setWobbleFruitId(fruit.id);
 
@@ -511,6 +698,59 @@ export default function App() {
       questions.length,
     ]
   );
+
+  // Android Hardware Back Button & browser back navigation support (prevent accidental APK exit)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleBackAction = () => {
+      if (infoModalTab !== null) {
+        setInfoModalTab(null);
+        return true;
+      }
+      if (gameState === "PLAYING" || gameState === "GAME_OVER") {
+        handleReturnHome();
+        return true;
+      }
+      if (previewFruitId !== null) {
+        setPreviewFruitId(null);
+        return true;
+      }
+      return false;
+    };
+
+    const onAndroidBack = (e: Event) => {
+      if (handleBackAction()) {
+        e.preventDefault();
+      }
+    };
+
+    const onPopState = () => {
+      handleBackAction();
+    };
+
+    document.addEventListener("backbutton", onAndroidBack);
+    window.addEventListener("mindanova:back", onAndroidBack);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      document.removeEventListener("backbutton", onAndroidBack);
+      window.removeEventListener("mindanova:back", onAndroidBack);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [infoModalTab, gameState, previewFruitId, handleReturnHome]);
+
+  // Push a history entry on web/PWA whenever entering quiz/modal so browser-back returns cleanly
+  useEffect(() => {
+    if (typeof window === "undefined" || offlineStatus.isNativeApp) return;
+    if (gameState !== "TITLE_MENU" || infoModalTab !== null) {
+      if (window.history.state?.screen !== `${gameState}:${infoModalTab ?? ""}`) {
+        window.history.pushState(
+          { screen: `${gameState}:${infoModalTab ?? ""}` },
+          ""
+        );
+      }
+    }
+  }, [gameState, infoModalTab, offlineStatus.isNativeApp]);
 
   const handleOpenInfoModal = useCallback((tab: GameInfoTab) => {
     void audioEngine.unlock();
@@ -544,6 +784,9 @@ export default function App() {
           e.preventDefault();
           handleChooseFruit(option);
         }
+      } else if (e.key === "r" || e.key === "R" || e.key === " ") {
+        e.preventDefault();
+        handleReplayQuestionVoice();
       } else if (e.key === "Escape") {
         e.preventDefault();
         handleReturnHome();
@@ -557,6 +800,7 @@ export default function App() {
     currentQuestion,
     infoModalTab,
     handleChooseFruit,
+    handleReplayQuestionVoice,
     handleReturnHome,
   ]);
 
@@ -597,10 +841,13 @@ export default function App() {
             <PWAInstallButton />
             <AudioControls
               settings={audioSettings}
+              onToggleVoice={handleToggleVoice}
               onToggleBgm={handleToggleBgm}
               onToggleSfx={handleToggleSfx}
+              onChangeVoiceVolume={handleChangeVoiceVolume}
               onChangeBgmVolume={handleChangeBgmVolume}
               onChangeSfxVolume={handleChangeSfxVolume}
+              onTestVoice={handleTestVoice}
               onTestSfx={handleTestSfx}
               onToggleMuteAll={handleToggleMuteAll}
             />
@@ -855,7 +1102,7 @@ export default function App() {
                     <span>Rak 50 Jenis Buah 3D</span>
                   </h2>
                   <span className="text-xs sm:text-sm font-medium text-amber-50 tabular-nums">
-                    Tekan buah untuk kenal nama · {shelfFruits.length}/
+                    Tekan buah untuk dengar nama · {shelfFruits.length}/
                     {FRUITS.length}
                   </span>
                 </div>
@@ -957,17 +1204,29 @@ export default function App() {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void audioEngine.playSfx("click");
-                          setPreviewFruitId(null);
-                        }}
-                        aria-label="Tutup sorotan buah"
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/90 text-stone-500 hover:bg-white hover:text-stone-800 border border-stone-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                      >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handlePreviewFruit(previewFruit)}
+                          aria-label={`Dengar semula sebutan buah ${previewFruit.spokenName}`}
+                          className="btn-3d-amber inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-xl text-xs font-bold text-[#451A03] cursor-pointer active:translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                        >
+                          <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Dengar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void audioEngine.playSfx("click");
+                            audioEngine.stopVoice();
+                            setPreviewFruitId(null);
+                          }}
+                          aria-label="Tutup sorotan buah"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/90 text-stone-500 hover:bg-white hover:text-stone-800 border border-stone-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1000,7 +1259,7 @@ export default function App() {
                               key={fruit.id}
                               type="button"
                               onClick={() => handlePreviewFruit(fruit)}
-                              aria-label={`Lihat info buah ${fruit.name}`}
+                              aria-label={`Dengar dan lihat buah ${fruit.spokenName}`}
                               className={`group relative flex flex-col items-center justify-center rounded-2xl p-2.5 transition-transform duration-150 hover:-translate-y-1 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
                                 isPreviewed
                                   ? "fruit-pedestal-3d-solved animate-happy-pop"
@@ -1109,7 +1368,8 @@ export default function App() {
               <div className="surface-wood-inner rounded-[1.45rem] px-4 sm:px-7 py-4 sm:py-5 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="flex-1 text-center sm:text-left">
                   <p className="text-xs sm:text-sm font-semibold text-emerald-800">
-                    Baca arahan dan pilih gambar buah 3D yang betul
+                    Dengar suara atau baca arahan, kemudian pilih gambar buah 3D
+                    yang betul
                   </p>
                   <h1
                     className="mt-1 font-display text-2xl sm:text-4xl font-bold text-stone-900 leading-snug"
@@ -1117,15 +1377,34 @@ export default function App() {
                   >
                     {currentQuestion.promptText}
                   </h1>
+                  {wrongFeedbackText && solvedFruitId === null && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-3 py-1 text-xs sm:text-sm font-semibold text-amber-900"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                      <span>{wrongFeedbackText}</span>
+                    </p>
+                  )}
                 </div>
 
-                <div
-                  aria-hidden="true"
-                  className="inline-flex items-center justify-center gap-2.5 min-h-[52px] sm:min-h-[58px] px-5 sm:px-6 py-2.5 rounded-2xl bg-amber-100/90 border-2 border-amber-400/80 text-[#451A03] font-display text-base sm:text-lg font-bold whitespace-nowrap shrink-0 shadow-xs"
+                <button
+                  type="button"
+                  onClick={handleReplayQuestionVoice}
+                  aria-label={`Dengar semula soalan: ${currentQuestion.promptText}`}
+                  className={`btn-3d-amber inline-flex items-center justify-center gap-2.5 min-h-[54px] sm:min-h-[60px] px-5 sm:px-6 py-2.5 rounded-2xl text-[#451A03] font-display text-base sm:text-lg font-bold whitespace-nowrap shrink-0 cursor-pointer transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 ${
+                    isSpeaking ? "ring-4 ring-amber-300/80 scale-[1.02]" : ""
+                  }`}
                 >
-                  <Sparkles className="h-5 w-5 text-amber-700 shrink-0" />
-                  <span>Cari: {currentQuestion.target.name}</span>
-                </div>
+                  <Volume2
+                    className={`h-5 w-5 sm:h-6 sm:w-6 text-amber-900 shrink-0 ${
+                      isSpeaking ? "animate-pulse" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{isSpeaking ? "Sedang Membaca..." : "Dengar Soalan"}</span>
+                </button>
               </div>
             </div>
 
@@ -1256,20 +1535,53 @@ export default function App() {
                 jenis buah dikenali.
               </p>
 
-              {/* Found 3D Fruits Showcase Strip for THIS round */}
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-bold">
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1 text-emerald-900 tabular-nums">
+                  <Check className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                  <span>
+                    Tepat Cubaan Pertama: {firstTryCount}/{questions.length || starsEarned}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-3 py-1 text-amber-900 tabular-nums">
+                  <Award className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  <span>Pusingan Selesai: {completedRounds}</span>
+                </span>
+                {discoveredIds.size >= FRUITS.length && (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-100 to-emerald-100 border border-amber-300 px-3 py-1 text-emerald-950">
+                    <Sparkles className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    <span>Juara 50 Buah Malaysia!</span>
+                  </span>
+                )}
+              </div>
+
+              {/* Found 3D Fruits Showcase Strip for THIS round (tap any fruit to hear its BM name!) */}
               <div className="mt-6 grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-2.5 w-full border-y border-stone-200/90 py-5 max-h-[260px] overflow-y-auto">
                 {questions.map((q) => (
-                  <div
+                  <button
                     key={q.id}
-                    className="flex flex-col items-center justify-center rounded-2xl bg-[#FFFDF8] border border-stone-200/80 p-2 shadow-xs"
+                    type="button"
+                    onClick={() => {
+                      void audioEngine.unlock();
+                      void audioEngine.playSfx("click");
+                      void audioEngine.speakClip(
+                        getFruitPreviewVoiceUrl(q.target),
+                        getFruitPreviewPrompt(q.target)
+                      );
+                    }}
+                    aria-label={`Dengar sebutan buah ${q.target.spokenName}`}
+                    className="group flex flex-col items-center justify-center rounded-2xl bg-[#FFFDF8] border border-stone-200/80 p-2 shadow-xs hover:border-emerald-400 hover:-translate-y-0.5 active:scale-95 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                   >
                     <div className="h-12 w-12 sm:h-14 sm:w-14 flex items-center justify-center">
                       <FruitArtwork fruit={q.target} className="h-full w-full" />
                     </div>
-                    <span className="mt-1 font-display text-xs font-bold text-stone-800 leading-tight">
-                      {q.target.name}
+                    <span className="mt-1 inline-flex items-center gap-0.5 font-display text-xs font-bold text-stone-800 leading-tight">
+                      <span>{q.target.name}</span>
+                      <Volume2
+                        className="h-3 w-3 text-emerald-700 opacity-70 group-hover:opacity-100 shrink-0"
+                        aria-hidden="true"
+                      />
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
 
@@ -1298,7 +1610,10 @@ export default function App() {
         )}
       </main>
       <CopyrightWatermark />
-      <OfflineBanner isOnline={offlineStatus.isOnline} />
+      <OfflineBanner
+        isOnline={offlineStatus.isOnline}
+        isNativeApp={offlineStatus.isNativeApp}
+      />
       <GameInfoModal
         open={infoModalTab !== null}
         activeTab={infoModalTab ?? "parents"}

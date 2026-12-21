@@ -50,6 +50,7 @@ jobs:
           test -f dist/index.html
           test -f dist/manifest.webmanifest
           test -f dist/sw.js
+          test -f dist/src/assets/audio/voice/ui-welcome.mp3
           echo "PWA build verified: $(du -sh dist | cut -f1)"
 
       - name: Upload PWA dist artifact
@@ -96,7 +97,9 @@ jobs:
         run: npm run lint
 
       - name: Build web bundle & sync Capacitor Android
-        run: npm run build:apk:sync
+        run: |
+          npm run build:apk:sync
+          test -f android/app/src/main/assets/public/src/assets/audio/voice/ui-welcome.mp3
 
       - name: Build Debug APK
         working-directory: android

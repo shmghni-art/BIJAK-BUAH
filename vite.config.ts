@@ -25,7 +25,7 @@ export default defineConfig(() => {
           name: '50 Jenis Buah — Permainan Kenal Buah Malaysia',
           short_name: '50 Buah',
           description:
-            'Permainan pendidikan MindaNova 50 jenis buah Malaysia dan Nusantara dalam Bahasa Melayu Malaysia dengan paparan visual 3D, kesan bunyi ceria dan sokongan luar talian penuh.',
+            'Permainan pendidikan MindaNova 50 jenis buah Malaysia dan Nusantara dengan suara Bahasa Melayu Malaysia konsisten, paparan visual 3D, kesan bunyi ceria dan sokongan luar talian penuh.',
           lang: 'ms',
           theme_color: '#15803d',
           background_color: '#FAF9F5',
@@ -68,6 +68,20 @@ export default defineConfig(() => {
                 cacheName: 'fruit-images-cache',
                 expiration: {
                   maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/src\/assets\/audio\/voice\/.*\.mp3$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'fruit-voice-cache',
+                expiration: {
+                  maxEntries: 200,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {

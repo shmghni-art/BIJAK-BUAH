@@ -1,8 +1,11 @@
 import { Capacitor } from "@capacitor/core";
 import { registerSW } from "virtual:pwa-register";
-import { FRUITS } from "../data/fruits";
+import { FRUITS, getAllVoiceClipUrls } from "../data/fruits";
 
 export const FRUIT_IMAGES_CACHE_NAME = "fruit-images-cache";
+export const FRUIT_VOICE_CACHE_NAME = "fruit-voice-cache";
+
+const ALL_VOICE_URLS = getAllVoiceClipUrls();
 
 export interface OfflineStatusSnapshot {
   isOnline: boolean;
@@ -10,6 +13,8 @@ export interface OfflineStatusSnapshot {
   swReady: boolean;
   imagesCached: number;
   imagesTotal: number;
+  voiceCached: number;
+  voiceTotal: number;
   isCachingAssets: boolean;
   offlineReady: boolean;
 }
@@ -27,6 +32,8 @@ class OfflineAssetManager {
     swReady: Capacitor.isNativePlatform(),
     imagesCached: Capacitor.isNativePlatform() ? FRUITS.length : 0,
     imagesTotal: FRUITS.length,
+    voiceCached: Capacitor.isNativePlatform() ? ALL_VOICE_URLS.length : 0,
+    voiceTotal: ALL_VOICE_URLS.length,
     isCachingAssets: false,
     offlineReady: Capacitor.isNativePlatform(),
   };
@@ -52,7 +59,8 @@ class OfflineAssetManager {
       next.isNativeApp ||
       (next.swReady &&
         next.imagesCached >= next.imagesTotal &&
-        next.imagesTotal > 0);
+        next.imagesTotal > 0 &&
+        next.voiceCached >= next.voiceTotal);
     this.state = next;
     const snap = this.getSnapshot();
     this.listeners.forEach((fn) => fn(snap));
@@ -75,11 +83,12 @@ class OfflineAssetManager {
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
 
-    // Inside native Capacitor Android APK, all images, fonts and code are bundled in local APK assets
+    // Inside native Capacitor Android APK, all images, BM voice clips, fonts and code are bundled locally
     if (this.state.isNativeApp) {
       this.updateState({
         swReady: true,
         imagesCached: FRUITS.length,
+        voiceCached: ALL_VOICE_URLS.length,
       });
       return;
     }
@@ -126,12 +135,15 @@ class OfflineAssetManager {
     }
   }
 
-  public async verifyCachedAssets(): Promise<{ images: number }> {
+  public async verifyCachedAssets(): Promise<{ images: number; voice: number }> {
     if (typeof caches === "undefined") {
-      return { images: 0 };
+      return { images: 0, voice: 0 };
     }
     try {
-      const imgCache = await caches.open(FRUIT_IMAGES_CACHE_NAME);
+      const [imgCache, voiceCache] = await Promise.all([
+        caches.open(FRUIT_IMAGES_CACHE_NAME),
+        caches.open(FRUIT_VOICE_CACHE_NAME),
+      ]);
 
       let imgCount = 0;
       for (const fruit of FRUITS) {
@@ -140,23 +152,29 @@ class OfflineAssetManager {
         if (match) imgCount++;
       }
 
-      this.updateState({ imagesCached: imgCount });
-      return { images: imgCount };
+      let voiceCount = 0;
+      for (const url of ALL_VOICE_URLS) {
+        const match = await voiceCache.match(url);
+        if (match) voiceCount++;
+      }
+
+      this.updateState({ imagesCached: imgCount, voiceCached: voiceCount });
+      return { images: imgCount, voice: voiceCount };
     } catch {
-      return { images: 0 };
+      return { images: 0, voice: 0 };
     }
   }
 
   /**
-   * Verifies and caches all 50 local 3D fruit images into Cache Storage (zero online API calls).
+   * Verifies and caches all 50 local 3D fruit images and BM voice clips into Cache Storage.
    */
   public async verifyAndCacheAllAssets(): Promise<void> {
     if (this.state.isNativeApp) return;
     await this.checkServiceWorkerReady();
-    const { images } = await this.verifyCachedAssets();
+    const { images, voice } = await this.verifyCachedAssets();
 
     if (
-      images < FRUITS.length &&
+      (images < FRUITS.length || voice < ALL_VOICE_URLS.length) &&
       typeof navigator !== "undefined" &&
       navigator.onLine
     ) {
@@ -178,9 +196,12 @@ class OfflineAssetManager {
     this.assetSyncPromise = (async () => {
       this.updateState({ isCachingAssets: true });
       try {
-        const imgCache = await caches.open(FRUIT_IMAGES_CACHE_NAME);
+        const [imgCache, voiceCache] = await Promise.all([
+          caches.open(FRUIT_IMAGES_CACHE_NAME),
+          caches.open(FRUIT_VOICE_CACHE_NAME),
+        ]);
 
-        // Cache any missing optimized 3D fruit images (~2.5 MB total)
+        // 1. Cache missing 3D fruit images
         const missingImages: string[] = [];
         for (const fruit of FRUITS) {
           if (!fruit.imageUrl) continue;
@@ -189,7 +210,7 @@ class OfflineAssetManager {
           }
         }
 
-        const BATCH_SIZE = 6;
+        const BATCH_SIZE = 8;
         let imagesSoFar = FRUITS.length - missingImages.length;
         for (let i = 0; i < missingImages.length; i += BATCH_SIZE) {
           if (!navigator.onLine) break;
@@ -209,6 +230,36 @@ class OfflineAssetManager {
           );
           this.updateState({
             imagesCached: Math.min(imagesSoFar, FRUITS.length),
+          });
+        }
+
+        // 2. Cache missing Bahasa Melayu voice clips
+        const missingVoices: string[] = [];
+        for (const url of ALL_VOICE_URLS) {
+          if (!(await voiceCache.match(url))) {
+            missingVoices.push(url);
+          }
+        }
+
+        let voiceSoFar = ALL_VOICE_URLS.length - missingVoices.length;
+        for (let i = 0; i < missingVoices.length; i += BATCH_SIZE) {
+          if (!navigator.onLine) break;
+          const batch = missingVoices.slice(i, i + BATCH_SIZE);
+          await Promise.all(
+            batch.map(async (url) => {
+              try {
+                const res = await fetch(url, { cache: "no-cache" });
+                if (res.ok) {
+                  await voiceCache.put(url, res.clone());
+                  voiceSoFar += 1;
+                }
+              } catch {
+                // Retry on next online session
+              }
+            })
+          );
+          this.updateState({
+            voiceCached: Math.min(voiceSoFar, ALL_VOICE_URLS.length),
           });
         }
 

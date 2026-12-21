@@ -161,11 +161,11 @@ export function GameInfoModal({
                 </h3>
                 <ul className="mt-2 space-y-1.5 list-disc list-inside text-xs sm:text-sm text-stone-700">
                   <li>
-                    Permainan ini menggunakan{" "}
-                    <strong>paparan teks dan visual sepenuhnya tanpa suara pertuturan</strong>{" "}
-                    (tiada suara AI atau TTS) mengikut standard MindaNova,
+                    Permainan ini dilengkapi{" "}
+                    <strong>suara Bahasa Melayu Malaysia yang konsisten 100% luar talian</strong>{" "}
+                    untuk setiap soalan, sebutan 50 nama buah dan pujian mesra,
                     disertai muzik latar lembut dan kesan bunyi ceria yang boleh
-                    dihidupkan atau dimatikan pada bila-bila masa.
+                    dilaraskan atau dimatikan pada bila-bila masa.
                   </li>
                   <li>
                     Di menu utama, pilih kategori buah (Semua 50, Popular,
@@ -173,14 +173,16 @@ export function GameInfoModal({
                     atau 15) serta bilangan pilihan jawapan (3 atau 4 buah).
                   </li>
                   <li>
-                    Tekan <strong>Mula</strong>, baca arahan soalan yang
-                    dipaparkan pada papan kayu, kemudian pilih gambar buah 3D
-                    yang sepadan untuk mengumpul bintang.
+                    Tekan <strong>Mula</strong>, dengar atau baca arahan soalan
+                    pada papan kayu (tekan butang <strong>Dengar Soalan</strong>{" "}
+                    untuk mengulang), kemudian pilih gambar buah 3D yang sepadan
+                    untuk mengumpul bintang.
                   </li>
                   <li>
                     Gunakan <strong>Rak 50 Jenis Buah 3D</strong> di menu utama
-                    untuk meneroka setiap gambar buah, nama serta asal usulnya
-                    sebelum memulakan kuiz.
+                    untuk menekan mana-mana buah bagi mendengar sebutan Bahasa
+                    Melayu yang tepat dan melihat asal usulnya sebelum memulakan
+                    kuiz.
                   </li>
                 </ul>
               </div>
@@ -195,9 +197,9 @@ export function GameInfoModal({
                     masa berkualiti bersama keluarga.
                   </li>
                   <li>
-                    <strong>Bacakan soalan dan nama buah dengan jelas</strong>{" "}
-                    jika anak belum lancar membaca kerana permainan ini tidak
-                    menggunakan pembaca suara automatik.
+                    <strong>Ulang sebutan bersama anak</strong> selepas
+                    mendengar suara Bahasa Melayu dalam permainan supaya sebutan
+                    dan kosa kata anak semakin lancar.
                   </li>
                   <li>
                     Gunakan pilihan <strong>Tunjuk Nama pada Kad</strong>:{" "}
@@ -251,7 +253,7 @@ export function GameInfoModal({
                   © 2026 MindaNova. Hak cipta terpelihara.
                 </p>
                 <p className="text-xs sm:text-sm">
-                  Game ini dibangunkan untuk tujuan pendidikan dan hiburan.
+                  Permainan ini dibangunkan untuk tujuan pendidikan dan hiburan.
                 </p>
                 <p className="text-xs sm:text-sm">
                   Semua kandungan, reka bentuk, kod dan bahan asli yang dimiliki
@@ -281,10 +283,10 @@ export function GameInfoModal({
                     <em>50 Jenis Buah</em> (MindaNova).
                   </li>
                   <li>
-                    <strong>Muzik Latar &amp; Kesan Bunyi:</strong> Dijana
-                    secara tempatan melalui sintesis Web Audio terbina dalam
-                    (tiada rakaman suara pertuturan atau muzik berhak cipta
-                    pihak ketiga).
+                    <strong>Suara Bahasa Melayu, Muzik Latar &amp; Kesan Bunyi:</strong>{" "}
+                    Klip suara Bahasa Melayu Malaysia dibungkus secara tempatan
+                    (100% luar talian, satu suara konsisten) bersama muzik latar
+                    dan kesan bunyi sintesis Web Audio terbina dalam.
                   </li>
                   <li>
                     <strong>Fon Tipografi (SIL Open Font License 1.1):</strong>{" "}
@@ -309,8 +311,9 @@ export function GameInfoModal({
                   Maklumat Teknikal &amp; Luar Talian
                 </h3>
                 <p>
-                  • <strong>Mod Audio:</strong> Tanpa suara pertuturan (muzik
-                  latar &amp; kesan bunyi sahaja).
+                  • <strong>Mod Audio:</strong> Suara Bahasa Melayu Malaysia
+                  konsisten (terbina dalam), muzik latar &amp; kesan bunyi ceria
+                  (100% luar talian).
                 </p>
                 <p>
                   • <strong>Platform:</strong> Satu kod asas untuk PWA (Web
@@ -318,8 +321,8 @@ export function GameInfoModal({
                 </p>
                 <p>
                   • <strong>Privasi &amp; Luar Talian:</strong> Semua 50 gambar
-                  buah, fon dan kemajuan pemain disimpan secara tempatan pada
-                  peranti tanpa bergantung pada API luar semasa bermain.
+                  buah, klip suara BM, fon dan kemajuan pemain disimpan secara
+                  tempatan pada peranti tanpa memerlukan sambungan internet.
                 </p>
               </div>
             </>
